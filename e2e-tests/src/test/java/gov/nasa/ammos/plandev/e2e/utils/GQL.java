@@ -921,14 +921,11 @@ public enum GQL {
 			}
 		}"""),
   UPDATE_CONSTRAINT_ARGUMENTS("""
-  mutation updateConstraintArguments($constraint_id: Int!, $arguments: jsonb!) {
-    update_constraint_specification(where: {constraint_id: {_eq: $constraint_id}}, _set: {arguments: $arguments}){
-      returning {
-        arguments
+    mutation updateConstraintArguments($invocation_id: Int!, $arguments: jsonb!) {
+      update_constraint_specification_by_pk(pk_columns: {invocation_id: $invocation_id}, _set: {arguments: $arguments}) {
+          arguments
       }
-    }
-  }
-  """),
+    }"""),
   UPDATE_MODEL_EXECUTABLE("""
      mutation updateModelExecutable($modelId: Int!, $executable: Boolean!) {
        update_mission_model_by_pk(

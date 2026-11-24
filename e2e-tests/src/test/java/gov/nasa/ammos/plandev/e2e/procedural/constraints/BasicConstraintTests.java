@@ -78,7 +78,7 @@ public class BasicConstraintTests extends ProceduralTestingSetup {
   @Test
   void executeConstraintRunWithArguments() throws IOException {
     final var args = Json.createObjectBuilder().add("upperBound", 10).build();
-    hasura.updateConstraintArguments(fruitThresholdConstraintId.invocationId(), args);
+    hasura.updateConstraintArguments(fruitThresholdConstraintId, args);
     hasura.awaitSimulation(planId);
     final var resp = hasura.checkConstraints(planId);
     assertTrue(resp.constraintsRun().getFirst().success());
@@ -99,8 +99,8 @@ public class BasicConstraintTests extends ProceduralTestingSetup {
 
     // Assign args to the constraints
     final var args = Json.createObjectBuilder().add("upperBound", 10).build();
-    hasura.updateConstraintArguments(fruitThresholdConstraintId.invocationId(), args);
-    hasura.updateConstraintArguments(noMessageConstraintId.invocationId(), args);
+    hasura.updateConstraintArguments(fruitThresholdConstraintId, args);
+    hasura.updateConstraintArguments(noMessageConstraintId, args);
 
     // Get Constraint Results
     hasura.awaitSimulation(planId);

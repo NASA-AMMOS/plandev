@@ -1666,9 +1666,9 @@ public class HasuraRequests implements AutoCloseable {
     );
   }
 
-  public void updateConstraintArguments(int constraintId, JsonObject arguments) throws IOException {
+  public void updateConstraintArguments(ConstraintInvocationId constraintId, JsonObject arguments) throws IOException {
     final var variables = Json.createObjectBuilder()
-                              .add("constraint_id", constraintId)
+                              .add("invocation_id", constraintId.invocationId())
                               .add("arguments", arguments)
                               .build();
     makeRequest(GQL.UPDATE_CONSTRAINT_ARGUMENTS, variables);

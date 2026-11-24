@@ -59,7 +59,7 @@ commandExpansionRouter.post('/assign-activities-by-filter', async (req, res, nex
   let filteredActivities: SimulatedActivity<Record<string, unknown>, Record<string, unknown>>[] = applyActivityLayerFilter(sequenceFilter.filter, simulatedActivities, timeRangeStart, timeRangeEnd);
 
   // Raise if no activities found using the filter
-  if(filteredActivities.length == 0) {
+  if (filteredActivities.length == 0) {
     throw new ErrorWithStatusCode(
         `No activity types found that match filter \'${sequenceFilter.name}\' [id=${sequenceFilter.id}]`,
         400,
@@ -68,15 +68,26 @@ commandExpansionRouter.post('/assign-activities-by-filter', async (req, res, nex
   }
 
   // 3. Create new entries in sequencing.seqeunce_to_simulated_activity for just the filtered, simulated activities and the passed-in seqId
-  const { rows } = await db.query(`
+  let rows: any[] = [];
+  try {
+    rows = await db.query(`
       insert into sequencing.sequence_to_simulated_activity (simulated_activity_id, simulation_dataset_id, seq_id)
       select simulated_activity_id, $2::int, $3::text
       from unnest($1::int[]) as activities(simulated_activity_id);
-`, [
-    filteredActivities.map(entry => entry.id),
-    simulationDatasetId,
-    seqId
-  ]);
+    `, [
+      filteredActivities.map(entry => entry.id),
+      simulationDatasetId,
+      seqId
+    ]).then(result => result.rows);
+  } catch (e) {
+    if (e instanceof Error) {
+      throw new ErrorWithStatusCode(
+          e.message,
+          500,
+          ErrorType.DATABASE
+      )
+    }
+  }
   if (rows.length < 1) {
     throw new ErrorWithStatusCode(
         `Entries failed to be created for filtered activities.`,
@@ -120,14 +131,26 @@ commandExpansionRouter.post('/put-template', async (req, res, next) => {
   if (language.toLowerCase() === "seqn") language = SequencingLanguage.SEQN;
   if (language.toLowerCase() === "text") language = SequencingLanguage.TEXT;
 
-  const { rows } = await db.query(
-    `
-    insert into sequencing.sequence_template (name, model_id, parcel_id, template_definition, activity_type, language, owner)
-    values ($1, $2, $3, $4, $5, $6, $7)
-    returning id;
-  `,
-    [name, modelId, parcelId, templateDefinition, activityTypeName, language, username],
-  );
+  let rows: any[] = [];
+  try {
+    rows = await db.query(
+        `
+          insert into sequencing.sequence_template (name, model_id, parcel_id, template_definition, activity_type,
+                                                    language, owner)
+          values ($1, $2, $3, $4, $5, $6, $7)
+          returning id;
+        `,
+        [name, modelId, parcelId, templateDefinition, activityTypeName, language, username],
+    ).then(result => result.rows);
+  } catch (e) {
+    if (e instanceof Error) {
+      throw new ErrorWithStatusCode(
+          e.message,
+          500,
+          ErrorType.DATABASE
+      )
+    }
+  }
 
   if (rows.length < 1) {
     throw new ErrorWithStatusCode(`No template was updated in the database`, 500, ErrorType.DATABASE);

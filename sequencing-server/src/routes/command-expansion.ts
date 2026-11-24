@@ -58,6 +58,15 @@ commandExpansionRouter.post('/assign-activities-by-filter', async (req, res, nex
   // 2. Evaluate the filter, creating a set of filtered, simulated activities
   let filteredActivities: SimulatedActivity<Record<string, unknown>, Record<string, unknown>>[] = applyActivityLayerFilter(sequenceFilter.filter, simulatedActivities, timeRangeStart, timeRangeEnd);
 
+  // Raise if no activities found using the filter
+  if(filteredActivities.length == 0) {
+    throw new ErrorWithStatusCode(
+        `No activity types found that match filter \'${sequenceFilter.name}\' [id=${sequenceFilter.id}]`,
+        400,
+        ErrorType.BAD_FILTER
+    );
+  }
+
   // 3. Create new entries in sequencing.seqeunce_to_simulated_activity for just the filtered, simulated activities and the passed-in seqId
   const { rows } = await db.query(`
       insert into sequencing.sequence_to_simulated_activity (simulated_activity_id, simulation_dataset_id, seq_id)

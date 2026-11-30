@@ -20,7 +20,7 @@ const logger = getLogger('packages/db/db');
 
 // Validated at import time (outside init's try/catch) so an invalid TLS configuration fails at startup.
 // `undefined` means unset: the `ssl` key is omitted to keep node-postgres defaults.
-const ssl = getDbSslConfig(sslMode, sslRootCert);
+const ssl = getDbSslConfig(sslMode, sslRootCert, host);
 
 export class DbExpansion {
   private static pool: Pool;

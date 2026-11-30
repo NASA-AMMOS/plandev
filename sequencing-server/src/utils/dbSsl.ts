@@ -1,5 +1,6 @@
 import { X509Certificate } from 'node:crypto';
 import { readFileSync, statSync } from 'node:fs';
+import { checkServerIdentity } from 'node:tls';
 import type { ConnectionOptions } from 'node:tls';
 
 export const DB_SSL_MODES = ['disable', 'require', 'verify-ca', 'verify-full'] as const;
@@ -26,6 +27,12 @@ function readRootCert(path: string): string[] {
 
   if (certificates === null) {
     throw new Error(`PLANDEV_DB_SSL_ROOT_CERT "${path}" does not contain a PEM certificate.`);
+  }
+
+  // Do not silently discard incomplete certificates or other PEM blocks.
+  const delimiters = contents.match(/-{3,}\s*(?:BEGIN|END)\b/g) ?? [];
+  if (delimiters.length !== certificates.length * 2) {
+    throw new Error(`PLANDEV_DB_SSL_ROOT_CERT "${path}" contains an invalid certificate.`);
   }
 
   return certificates.map(certificate => {
@@ -55,6 +62,7 @@ function readRootCert(path: string): string[] {
 export function getDbSslConfig(
   sslMode: string | undefined,
   sslRootCert: string | undefined,
+  host: string,
 ): false | ConnectionOptions | undefined {
   const mode = sslMode?.trim() || undefined;
   const rootCertPath = sslRootCert?.trim() || undefined;
@@ -101,7 +109,11 @@ export function getDbSslConfig(
       return { ca, checkServerIdentity: () => undefined, rejectUnauthorized: true };
     }
     case 'verify-full': {
-      return { ca, rejectUnauthorized: true };
+      return {
+        ca,
+        rejectUnauthorized: true,
+        checkServerIdentity: (_servername, cert) => checkServerIdentity(host, cert),
+      };
     }
   }
 }

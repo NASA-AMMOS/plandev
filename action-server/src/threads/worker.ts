@@ -10,7 +10,7 @@ const { PLANDEV_DB, PLANDEV_DB_HOST, PLANDEV_DB_PORT, PLANDEV_DB_SSL_MODE, PLAND
   configuration();
 
 // Same TLS settings as the main action-server pool (see db.ts).
-const ssl = getDbSslConfig(PLANDEV_DB_SSL_MODE, PLANDEV_DB_SSL_ROOT_CERT);
+const ssl = getDbSslConfig(PLANDEV_DB_SSL_MODE, PLANDEV_DB_SSL_ROOT_CERT, PLANDEV_DB_HOST);
 
 let dbPool: pg.Pool | null = null;
 let dbClient: pg.PoolClient | null = null;

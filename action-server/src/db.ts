@@ -9,7 +9,7 @@ const { PLANDEV_DB, PLANDEV_DB_HOST, PLANDEV_DB_PORT, PLANDEV_DB_SSL_MODE, PLAND
 
 // Validated at import time so an invalid TLS configuration fails at startup.
 // `undefined` means unset: the `ssl` key is omitted to keep node-postgres defaults.
-const ssl = getDbSslConfig(PLANDEV_DB_SSL_MODE, PLANDEV_DB_SSL_ROOT_CERT);
+const ssl = getDbSslConfig(PLANDEV_DB_SSL_MODE, PLANDEV_DB_SSL_ROOT_CERT, PLANDEV_DB_HOST);
 
 export class ActionsDbManager {
   private static pool: Pool;

@@ -1,11 +1,14 @@
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { getDbSslConfig } from '../src/utils/dbSsl.js';
+import { getDbSslConfig as getDbSslConfigForHost } from '../src/utils/dbSsl.js';
 
 const fixtures = join(process.cwd(), 'test', 'fixtures', 'db-ssl');
 const caPath = join(fixtures, 'ca.pem');
 const scratch = mkdtempSync(join(tmpdir(), 'db-ssl-'));
+
+const getDbSslConfig = (mode: string | undefined, root: string | undefined, host = 'localhost') =>
+  getDbSslConfigForHost(mode, root, host);
 
 describe('getDbSslConfig', () => {
   it('keeps the node-postgres default when unset or empty', () => {
@@ -25,7 +28,22 @@ describe('getDbSslConfig', () => {
     const verifyFull = getDbSslConfig('verify-full', join(fixtures, 'ca-bundle.pem'));
     expect(verifyFull).toMatchObject({ rejectUnauthorized: true });
     expect(verifyFull && verifyFull.ca).toHaveLength(2);
-    expect(verifyFull && verifyFull.checkServerIdentity).toBeUndefined();
+    expect(verifyFull && verifyFull.checkServerIdentity).toBeDefined();
+    const ipSsl = getDbSslConfig('verify-full', caPath, '127.0.0.1');
+    expect(ipSsl && ipSsl.checkServerIdentity?.('localhost', { subjectaltname: 'IP Address:127.0.0.1' } as never)).toBeUndefined();
+    expect(ipSsl && ipSsl.checkServerIdentity?.('localhost', { subjectaltname: 'DNS:localhost' } as never)).toBeDefined();
+  });
+
+  it('rejects incomplete certificates and other PEM blocks in a CA bundle', () => {
+    const valid = readFileSync(caPath, 'utf8');
+    const invalid = join(scratch, 'mixed-bundle.pem');
+    for (const suffix of [
+      '-----BEGIN CERTIFICATE-----\n',
+      '-----BEGIN PRIVATE KEY-----\nAA==\n-----END PRIVATE KEY-----\n',
+    ]) {
+      writeFileSync(invalid, `${valid}\n${suffix}`);
+      expect(() => getDbSslConfig('verify-full', invalid)).toThrow(/contains an invalid certificate/);
+    }
   });
 
   it('rejects invalid configuration', () => {

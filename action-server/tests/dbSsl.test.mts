@@ -1,10 +1,12 @@
 import assert from "assert";
-import { chmodSync, copyFileSync, mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import dbSsl from "../src/utils/dbSsl.ts";
-const { getDbSslConfig } = dbSsl;
+const { getDbSslConfig: getDbSslConfigForHost } = dbSsl;
+const getDbSslConfig = (mode: string | undefined, root: string | undefined, host = "localhost") =>
+  getDbSslConfigForHost(mode, root, host);
 
 const fixtures = join(import.meta.dirname, "fixtures", "db-ssl");
 const caPath = join(fixtures, "ca.pem");
@@ -42,7 +44,11 @@ test("getDbSslConfig", async (t) => {
     assert.ok(ssl);
     assert.strictEqual(ssl.rejectUnauthorized, true);
     assert.strictEqual((ssl.ca as string[]).length, 1);
-    assert.strictEqual(ssl.checkServerIdentity, undefined);
+    assert.strictEqual(typeof ssl.checkServerIdentity, "function");
+    const ipSsl = getDbSslConfig("verify-full", caPath, "127.0.0.1");
+    assert.ok(ipSsl);
+    assert.strictEqual(ipSsl.checkServerIdentity?.("localhost", { subjectaltname: "IP Address:127.0.0.1" } as never), undefined);
+    assert.ok(ipSsl.checkServerIdentity?.("localhost", { subjectaltname: "DNS:localhost" } as never));
   });
 
   await t.test("a CA bundle keeps every certificate", () => {
@@ -80,6 +86,15 @@ test("getDbSslConfig", async (t) => {
     assert.throws(() => getDbSslConfig("verify-full", malformedPath), /contains an invalid certificate/);
     // A bad path is rejected even in require mode, rather than ignored.
     assert.throws(() => getDbSslConfig("require", join(scratch, "missing.pem")), /could not be read/);
+  });
+
+  await t.test("rejects incomplete certificates and other PEM blocks in a CA bundle", () => {
+    const valid = readFileSync(caPath, "utf8");
+    const invalid = join(scratch, "mixed-bundle.pem");
+    for (const suffix of ["-----BEGIN CERTIFICATE-----\n", "-----BEGIN PRIVATE KEY-----\nAA==\n-----END PRIVATE KEY-----\n"]) {
+      writeFileSync(invalid, `${valid}\n${suffix}`);
+      assert.throws(() => getDbSslConfig("verify-full", invalid), /contains an invalid certificate/);
+    }
   });
 
   await t.test("rejects an unreadable root cert", { skip: process.getuid?.() === 0 ? "root can read any file" : false }, () => {

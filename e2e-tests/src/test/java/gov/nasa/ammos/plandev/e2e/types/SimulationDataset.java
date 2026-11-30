@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Optional;
 
 public record SimulationDataset(
+    int id,
     SimulationStatus status,
     Optional<SimulationReason> reason,
     boolean canceled,
@@ -54,6 +55,7 @@ public record SimulationDataset(
     final var simActivities =
         json.getJsonArray("simulated_activities").getValuesAs(SimulatedActivity::fromJSON);
     return new SimulationDataset(
+        json.getInt("id"),
         SimulationStatus.valueOf(json.getString("status")),
         json.isNull("reason") ? Optional.empty() : Optional.of(SimulationReason.fromJSON(json.getJsonObject("reason"))),
         json.getBoolean("canceled"),

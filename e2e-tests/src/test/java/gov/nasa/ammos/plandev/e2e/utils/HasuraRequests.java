@@ -671,6 +671,19 @@ public class HasuraRequests implements AutoCloseable {
     // Only the Hasura Admin can change a simulation's status
     makeRequest(GQL.UPDATE_SIMULATION_STATUS, variables, hasuraAdminHeader);
   }
+
+  /**
+   * Marks a simulation dataset as canceled.
+   * Note that this function just sets the DB flag and neither expects the Simulation Workers to stop nor awaits the simulation results.
+   * If you want to properly run and cancel a simulation, use {@link #cancelingSimulation}.
+   * If you want to properly cancel a running sim and await results, use {@link #cancelSimulation}.
+   */
+  public void markSimCanceled(int simulationDatasetId) throws IOException {
+    final var variables = Json.createObjectBuilder()
+                              .add("id", simulationDatasetId)
+                              .build();
+    makeRequest(GQL.CANCEL_SIMULATION, variables);
+  }
   //endregion
 
   //region Scheduling

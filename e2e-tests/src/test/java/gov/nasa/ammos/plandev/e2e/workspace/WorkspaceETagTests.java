@@ -46,14 +46,14 @@ public class WorkspaceETagTests {
 
     // Set up parcel and dictionary to use across the tests
     cdictId = hasura.createMockCommandDictionary("WorkspaceETagTest", "Workspace E2E Test");
-    parcelId = hasura.createMockParcel("Workspace ETag Parcel", cdictId);
+    parcelId = hasura.createParcel("Workspace ETag Parcel", cdictId);
   }
 
   @AfterAll
   static void afterAll() throws IOException {
     // Cleanup parcel and dictionary
-    hasura.deleteMockCommandDictionary(cdictId);
-    hasura.deleteMockParcel(parcelId);
+    hasura.deleteCommandDictionary(cdictId);
+    hasura.deleteParcel(parcelId);
 
     // Cleanup Requests
     wsServer.close();

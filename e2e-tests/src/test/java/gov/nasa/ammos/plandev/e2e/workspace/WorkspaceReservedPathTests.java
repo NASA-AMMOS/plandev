@@ -67,13 +67,13 @@ public class WorkspaceReservedPathTests {
       adminToken = gateway.login(test_admin);
     }
     cdictId = hasura.createMockCommandDictionary("WorkspaceReservedPathTest", "Workspace E2E Test");
-    parcelId = hasura.createMockParcel("Workspace Reserved Path Parcel", cdictId);
+    parcelId = hasura.createParcel("Workspace Reserved Path Parcel", cdictId);
   }
 
   @AfterAll
   static void afterAll() throws IOException {
-    hasura.deleteMockCommandDictionary(cdictId);
-    hasura.deleteMockParcel(parcelId);
+    hasura.deleteCommandDictionary(cdictId);
+    hasura.deleteParcel(parcelId);
     wsServer.close();
     hasura.close();
     playwright.close();

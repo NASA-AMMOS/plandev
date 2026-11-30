@@ -6,6 +6,7 @@ import com.microsoft.playwright.Playwright;
 import com.microsoft.playwright.TimeoutError;
 import com.microsoft.playwright.options.RequestOptions;
 import gov.nasa.ammos.plandev.e2e.types.*;
+import gov.nasa.ammos.plandev.e2e.types.sequencing.ExpandedTemplate;
 import gov.nasa.ammos.plandev.e2e.types.workspaces.HasuraRequestFailure;
 import org.apache.commons.lang3.tuple.Pair;
 
@@ -16,6 +17,8 @@ import javax.json.JsonObjectBuilder;
 import javax.json.JsonValue;
 import javax.json.JsonObject;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.List;
@@ -24,6 +27,7 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrowsExactly;
 import static org.junit.jupiter.api.Assertions.fail;
 
 /**
@@ -653,6 +657,20 @@ public class HasuraRequests implements AutoCloseable {
                               .build();
     makeRequest(GQL.UPDATE_SIMULATION_BOUNDS, variables);
   }
+
+  /**
+   * Set a simulation dataset to a particular status.
+   * Note that setting the status to 'pending' will not cause the simulation to be rerun,
+   * as the workers are only notified about new simulation requests.
+   */
+  public void setSimStatus(int simulationDatasetId, SimulationDataset.SimulationStatus status) throws IOException {
+    final var variables = Json.createObjectBuilder()
+                              .add("simulationDatasetId", simulationDatasetId)
+                              .add("status", status.name())
+                              .build();
+    // Only the Hasura Admin can change a simulation's status
+    makeRequest(GQL.UPDATE_SIMULATION_STATUS, variables, hasuraAdminHeader);
+  }
   //endregion
 
   //region Scheduling
@@ -1084,6 +1102,256 @@ public class HasuraRequests implements AutoCloseable {
   }
   //endregion
 
+  //region Sequencing
+  public static final Path COMMAND_DICTIONARY_PATH = Path.of("..",  "sequencing-server", "cdict", "command_banananation.xml");
+  public static final Path PARAMETER_DICTIONARY_PATH = Path.of("..", "sequencing-server", "cdict", "parameter_banananation.xml");
+  public static final Path CHANNEL_DICTIONARY_PATH = Path.of("..", "sequencing-server", "cdict", "channel_banananation.xml");
+
+  /**
+   * Read a sequencing dictionary file and replace all references to the strings
+   * "1.0.0.0", "1.0.0.1", and "Banana Nation" with a UUID
+   * @param dictionary the Path to the dictionary to be read
+   * @return the contents of the dictionary file with replacements made.
+   */
+  private String readDictionary(Path dictionary) throws IOException {
+    final var fileContents = String.join("\n", Files.readAllLines(dictionary, StandardCharsets.UTF_8));
+
+    // Generate a UUID for the dictionary's name and version to avoid conflicts when testing.
+    final var UUID = java.util.UUID.randomUUID().toString();
+    return fileContents.replaceAll("(1\\.0\\.0\\.0)|(1\\.0\\.0\\.1)|(Banana Nation)", UUID);
+  }
+
+  public int putCommandDictionary() throws IOException {
+    final var variables = Json.createObjectBuilder()
+                              .add("dictionary", readDictionary(COMMAND_DICTIONARY_PATH))
+                              .build();
+    final var results = makeRequest(GQL.CREATE_REAL_DICTIONARY, variables);
+    return results.getJsonObject("dict").getJsonObject("command").getInt("id");
+  }
+  public int putChannelDictionary() throws IOException {
+    final var variables = Json.createObjectBuilder()
+                              .add("dictionary", readDictionary(CHANNEL_DICTIONARY_PATH))
+                              .build();
+    final var results = makeRequest(GQL.CREATE_REAL_DICTIONARY, variables);
+    return results.getJsonObject("dict").getJsonObject("channel").getInt("id");
+  }
+  public int putParameterDictionary() throws IOException {
+    final var variables = Json.createObjectBuilder()
+                              .add("dictionary", readDictionary(PARAMETER_DICTIONARY_PATH))
+                              .build();
+    final var results = makeRequest(GQL.CREATE_REAL_DICTIONARY, variables);
+    return results.getJsonObject("dict").getJsonObject("parameter").getInt("id");
+  }
+
+  /**
+   * Delete a command dictionary.
+   */
+  public void deleteCommandDictionary(int dictId) throws IOException {
+    makeRequest(GQL.DELETE_COMMAND_DICTIONARY, Json.createObjectBuilder().add("id", dictId).build());
+  }
+  public void deleteChannelDictionary(int dictId) throws IOException {
+    makeRequest(GQL.DELETE_CHANNEL_DICTIONARY, Json.createObjectBuilder().add("id", dictId).build());
+  }
+  public void deleteParameterDictionary(int dictId) throws IOException {
+    makeRequest(GQL.DELETE_PARAMETER_DICTIONARY, Json.createObjectBuilder().add("id", dictId).build());
+  }
+
+  /**
+   * Create a parcel with a command dictionary, a parameter dictionary, and a channel dictionary.
+   * @return the parcel's database id
+   */
+  public int createParcel(String parcelName, int commandDictionaryId, int parameterDictionaryId, int channelDictionaryId) throws IOException {
+    final var variables = Json.createObjectBuilder()
+                              .add("commandDictionaryID", commandDictionaryId)
+                              .add("channelDictionaryID", channelDictionaryId)
+                              .add("parameterDictionaryID", parameterDictionaryId)
+                              .add("name", parcelName)
+                              .build();
+    final var results = makeRequest(GQL.CREATE_PARCEL, variables);
+    return results.getJsonObject("insert_parcel").getInt("id");
+  }
+
+  /**
+   * Creates a parcel with only a command dictionary.
+   * @return the parcel's database id
+   */
+  public int createParcel(String parcelName, int commandDictionaryId) throws IOException {
+    final var insertParcelBuilder = Json.createObjectBuilder()
+                                            .add("name", parcelName)
+                                            .add("command_dictionary_id", commandDictionaryId);
+
+    final var variables = Json.createObjectBuilder().add("parcel", insertParcelBuilder).build();
+
+    return makeRequest(GQL.CREATE_PARCEL, variables)
+        .getJsonObject("parcel")
+        .getInt("id");
+  }
+
+  public void deleteParcel(int parcelId) throws IOException {
+    makeRequest(GQL.DELETE_PARCEL, Json.createObjectBuilder().add("id", parcelId).build());
+  }
+
+  /**
+   * Create a sequence template for an activity type using a stock SeqN definition of "C ECHO 'activityType'".
+   */
+  public int insertSequenceTemplate(final int parcelId, final int missionModelId, final String activityType)
+  throws IOException
+  {
+    return insertSequenceTemplate(
+        "%s.tpl".formatted(activityType),
+        parcelId,
+        missionModelId,
+        activityType,
+        "SeqN",
+        "C ECHO \"%s\"".formatted(activityType)
+    );
+  }
+
+  /**
+   * Create a sequence template for an activity type.
+   * @param name the name of the template
+   * @param parcelId the parcel the template uses
+   * @param missionModelId the model the template is associated
+   * @param activityType the activity type the template is for
+   * @param language the sequencing language the template is in
+   * @param templateDefinition the template's definition
+   * @return the template's id
+   */
+  public int insertSequenceTemplate(
+      final String name,
+      final int parcelId,
+      final int missionModelId,
+      final String activityType,
+      final String language,
+      final String templateDefinition
+  ) throws IOException {
+    final var variables = Json.createObjectBuilder()
+                              .add("name", name)
+                              .add("parcelId", parcelId)
+                              .add("modelId", missionModelId)
+                              .add("activityTypeName", activityType)
+                              .add("language", language)
+                              .add("templateDefinition", templateDefinition)
+                              .build();
+    return makeRequest(GQL.CREATE_SEQUENCE_TEMPLATE, variables).getJsonObject("template").getInt("id");
+  }
+
+  public void deleteSequenceTemplate(final int templateId) throws IOException {
+    makeRequest(GQL.DELETE_SEQUENCE_TEMPLATE, Json.createObjectBuilder().add("templateId", templateId).build());
+  }
+
+  /**
+   * Create a sequence for a simulation dataset.
+   */
+  public void insertSequence(final String seqId, final int simDatasetId) throws IOException {
+    final var variables = Json.createObjectBuilder()
+                              .add("seq_id", seqId)
+                              .add("simulation_dataset_id", simDatasetId)
+                              .build();
+    makeRequest(GQL.CREATE_SEQUENCE, variables);
+  }
+
+  public void deleteSequence(final String seqId, final int simDatasetId) throws IOException {
+    final var variables = Json.createObjectBuilder()
+                              .add("seqId", seqId)
+                              .add("simDatasetId", simDatasetId)
+                              .build();
+    makeRequest(GQL.DELETE_SEQUENCE, variables);
+  }
+
+  /**
+   * Insert a sequence filter that uses only static types
+   */
+  public int insertSequenceFilter(int modelId, String ...activityTypes) throws IOException {
+    final var filterArrayBuilder = Json.createArrayBuilder();
+    for(final var type : activityTypes) {
+      filterArrayBuilder.add(type);
+    }
+    final var filterBuilder = Json.createObjectBuilder().add("static_types", filterArrayBuilder);
+    final var variables = Json.createObjectBuilder()
+                              .add("definition", Json.createObjectBuilder()
+                                                     .add("model_id", modelId)
+                                                     .add("filter", filterBuilder)
+                                                     .add("name", "Test Filter for Model "+modelId));
+    return makeRequest(GQL.INSERT_SEQUENCE_FILTER, variables.build())
+      .getJsonObject("sequenceFilter")
+      .getInt("id");
+  }
+
+  /**
+   * Filter a simulation dataset using the specified sequence filter and apply the results to the specified sequence.
+   * @param simDataset the sim dataset to filter
+   * @param seqFilterId the id of the filter to be applied
+   * @param seqId the id of the sequence the results will be applied to
+   */
+  public void applySequenceFilter(SimulationDataset simDataset, int seqFilterId, String seqId) throws IOException {
+    final var variables = Json.createObjectBuilder()
+                              .add("simulationDatasetId", simDataset.id())
+                              .add("seqId", seqId)
+                              .add("filterId", seqFilterId)
+                              // Hasura cannot handle timestamps specified using +00:00 syntax, so it needs to be converted to "Z"
+                              .add("timeRangeStart", simDataset.simStartTime().split("\\+")[0]+"Z")
+                              .add("timeRangeEnd", simDataset.simEndTime().split("\\+")[0]+"Z");
+    makeRequest(GQL.APPLY_SEQUENCE_FILTER, variables.build());
+  }
+
+  /**
+   * Run sequence expansion and expect it to fail.
+   * @return The HasuraRequestFailure from this expansion failing.
+   */
+  public HasuraRequestFailure expandFailingSequenceTemplates(
+      final int modelId,
+      final int simulationDatasetId,
+      final Boolean force,
+      String ...seqIds
+  ) {
+    return assertThrowsExactly(HasuraRequestFailure.class, () -> expandSequenceTemplates(modelId, simulationDatasetId, force, seqIds));
+  }
+
+  /**
+   * Run sequence expansion.
+   */
+  public void expandSequenceTemplates(
+      final int modelId,
+      final int simulationDatasetId,
+      final Boolean force,
+      String ...seqIds
+  ) throws IOException
+  {
+    final var seqIdArray = Json.createArrayBuilder();
+    for(final var seqId : seqIds) {
+      seqIdArray.add(seqId);
+    }
+    final var variables = Json.createObjectBuilder()
+                              .add("simulationDatasetId", simulationDatasetId)
+                              .add("modelId", modelId)
+                              .add("seqIds", seqIdArray);
+
+    if(force != null) {
+      variables.add("force", force);
+    }
+
+    makeRequest(GQL.EXPAND_ALL_SEQ_TEMPLATES, variables.build());
+  }
+
+  /**
+   * Get an expanded template using its simulation dataset id and sequence id.
+   */
+  public ExpandedTemplate getExpandedTemplate(int simDatasetId, String seqId) throws IOException {
+    final var variables = Json.createObjectBuilder()
+                              .add("simDatasetId", simDatasetId)
+                              .add("seqId", seqId)
+                              .build();
+    final var templates = makeRequest(GQL.GET_EXPANDED_TEMPLATES, variables)
+        .getJsonArray("templates")
+        .getValuesAs(ExpandedTemplate::fromJSON);
+
+    // There should be exactly one template for this, unless the same sequence has been expanded twice
+    assertEquals(1, templates.size());
+    return templates.getFirst();
+  }
+  //endregion
+
   //region External Datasets
   public int insertExternalDataset(
       int planId,
@@ -1484,8 +1752,8 @@ public class HasuraRequests implements AutoCloseable {
 
   //region Workspaces
   /**
-   * Creates a mocked command dictionary for the sake of creating Workspaces
-   * Create a different method if a non-mocked command dictionary is required for tests.
+   * Creates a mocked command dictionary for the sake of creating Workspaces.
+   * Use createCommandDictionary if a real dictionary is required for tests.
    * @return the dictionary's database id
    */
   public int createMockCommandDictionary(String mission, String version) throws IOException {
@@ -1499,37 +1767,6 @@ public class HasuraRequests implements AutoCloseable {
     return makeRequest(GQL.CREATE_MOCK_COMMAND_DICTIONARY, variables, hasuraAdminHeader)
         .getJsonObject("dictionary")
         .getInt("id");
-  }
-
-  /**
-   * Creates a mocked parcel for the sake of creating Workspaces
-   * Create a different method if a non-mocked parcel is required for tests.
-   * @return the parcel's database id
-   */
-  public int createMockParcel(String parcelName, int cdictId) throws IOException {
-    final var insertMockParcelBuilder = Json.createObjectBuilder()
-                                            .add("name", parcelName)
-                                            .add("command_dictionary_id", cdictId);
-
-    final var variables = Json.createObjectBuilder().add("parcel", insertMockParcelBuilder).build();
-
-    return makeRequest(GQL.CREATE_PARCEL, variables)
-        .getJsonObject("parcel")
-        .getInt("id");
-  }
-
-  /**
-   * Delete a mocked command dictionary.
-   */
-  public void deleteMockCommandDictionary(int cdictId) throws IOException {
-    makeRequest(GQL.DELETE_MOCK_COMMAND_DICTIONARY, Json.createObjectBuilder().add("id", cdictId).build());
-  }
-
-  /**
-   * Delete a mocked parcel.
-   */
-  public void deleteMockParcel(int parcelId) throws IOException {
-    makeRequest(GQL.DELETE_PARCEL, Json.createObjectBuilder().add("id", parcelId).build());
   }
 
   /**

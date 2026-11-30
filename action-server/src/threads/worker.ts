@@ -4,8 +4,13 @@ import { ActionResponse, ActionTask } from "../type/types";
 import logger from "../utils/logger";
 import { configuration } from "../config";
 import pg from "pg";
+import { getDbSslConfig } from "../utils/dbSsl";
 
-const { PLANDEV_DB, PLANDEV_DB_HOST, PLANDEV_DB_PORT, ACTION_DB_USER, ACTION_DB_PASSWORD } = configuration();
+const { PLANDEV_DB, PLANDEV_DB_HOST, PLANDEV_DB_PORT, PLANDEV_DB_SSL_MODE, PLANDEV_DB_SSL_ROOT_CERT, ACTION_DB_USER, ACTION_DB_PASSWORD } =
+  configuration();
+
+// Same TLS settings as the main action-server pool (see db.ts).
+const ssl = getDbSslConfig(PLANDEV_DB_SSL_MODE, PLANDEV_DB_SSL_ROOT_CERT);
 
 let dbPool: pg.Pool | null = null;
 let dbClient: pg.PoolClient | null = null;
@@ -27,6 +32,7 @@ function getDbPool() {
     // should have exactly one client/connection
     min: 1,
     max: 1,
+    ...(ssl === undefined ? {} : { ssl }),
   });
 
   dbPool.on("error", (err) => {

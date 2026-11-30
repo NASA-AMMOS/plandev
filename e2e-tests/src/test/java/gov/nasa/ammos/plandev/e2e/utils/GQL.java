@@ -262,8 +262,17 @@ public enum GQL {
       delete_constraint_specification(where: {constraint_id: {_eq: $id}}){
         affected_rows
       }
+      delete_constraint_model_specification(where: {constraint_id: {_eq: $id}}){
+        affected_rows
+      }
       delete_constraint_metadata_by_pk(id: $id) {
         id
+      }
+    }"""),
+  DELETE_CONSTRAINT_FROM_PLAN_SPEC("""
+    mutation DeleteConstraint($invocationId: Int!) {
+      delete_constraint_specification_by_pk(invocation_id: $invocationId) {
+        invocation_id
       }
     }"""),
   DELETE_DERIVATION_GROUP("""

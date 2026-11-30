@@ -240,6 +240,7 @@ export async function expandTemplates(
           modelId: $modelId,
           seqIds: $seqIds,
           simulationDatasetId: $simulationDatasetId
+          force: True
         ) {
           success
           expandedSequencesBySeqId

@@ -46,7 +46,7 @@ public class MissionModelTests {
     // in this class are meant to be examining the same model
     try (final var gateway = new GatewayRequests(playwright)) {
       modelId = hasura.createMissionModel(
-          gateway.uploadJarFile(),
+          gateway.getBanananationJarId(),
           "Banananation (e2e tests)",
           "plandev_e2e_tests",
           "Mission Model Tests");

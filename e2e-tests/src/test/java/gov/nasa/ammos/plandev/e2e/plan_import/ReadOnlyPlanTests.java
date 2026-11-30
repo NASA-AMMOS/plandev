@@ -61,7 +61,6 @@ public record ReadOnlyPlanTests(boolean nonExecutableModel) {
       goalJarId = gateway.uploadJarFile("build/libs/DumbRecurrenceGoal.jar");
       constraintJarId = gateway.uploadJarFile("build/libs/FruitThresholdConstraint.jar");
 
-      final var fileId = gateway.uploadJarFile();
       if(nonExecutableModel) {
         // import a plan.json
         final var rqInfo = hasura.importPlan(gateway, "NonExecutable ReadOnly Plan");
@@ -69,6 +68,7 @@ public record ReadOnlyPlanTests(boolean nonExecutableModel) {
         modelId = rqInfo.modelId();
       } else {
         // create a normal plan, simulate it, and then mark it read only
+        final var fileId = gateway.getBanananationJarId();
         modelId = hasura.createMissionModel(fileId, "Executable Readonly Model", "Readonly Plan Tests", "E2ETest");
         planId = hasura.createPlan(
             modelId,

@@ -40,6 +40,7 @@ import java.io.IOException;
 import java.net.URI;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.Optional;
 
 public final class AerieAppDriver {
 
@@ -170,6 +171,7 @@ public final class AerieAppDriver {
       hikariConfig.addDataSourceProperty("portNumber", c.port());
       hikariConfig.addDataSourceProperty("databaseName", c.database());
       hikariConfig.addDataSourceProperty("applicationName", "Merlin Server");
+      c.sslDataSourceProperties().forEach(hikariConfig::addDataSourceProperty);
 
       hikariConfig.setUsername(c.user());
       hikariConfig.setPassword(c.password());
@@ -204,7 +206,9 @@ public final class AerieAppDriver {
             getEnv("PLANDEV_DB_HOST", getEnv("AERIE_DB_HOST", "postgres")),
             Integer.parseInt(getEnv("PLANDEV_DB_PORT", getEnv("AERIE_DB_PORT", "5432"))),
             getEnv("MERLIN_DB_USER", ""),
-            getEnv("MERLIN_DB_PASSWORD", "")
+            getEnv("MERLIN_DB_PASSWORD", ""),
+            Optional.ofNullable(System.getenv("PLANDEV_DB_SSL_MODE")),
+            Optional.ofNullable(System.getenv("PLANDEV_DB_SSL_ROOT_CERT"))
         ),
         Instant.parse(getEnv("UNTRUE_PLAN_START", "")),
         URI.create(getEnv("HASURA_GRAPHQL_URL", "http://localhost:8080/v1/graphql")),

@@ -725,6 +725,7 @@ public enum GQL {
   GET_SIMULATION_DATASET("""
     query GetSimulationDataset($id: Int!) {
       simulationDataset: simulation_dataset_by_pk(id: $id) {
+        id
         status
         reason
         canceled
@@ -745,6 +746,7 @@ public enum GQL {
   GET_SIMULATION_DATASET_BY_DATASET_ID("""
     query GetSimulationDataset($id: Int!) {
       simulation_dataset(where: {dataset_id: {_eq: $id}}) {
+        id
         status
         reason
         canceled

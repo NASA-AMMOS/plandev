@@ -59,14 +59,14 @@ public class WorkspaceReadOnlyTests {
 
     // Set up parcel and dictionary to use across the tests
     cdictId = hasura.createMockCommandDictionary("WorkspaceReadOnlyTest", "Workspace E2E Test");
-    parcelId = hasura.createMockParcel("Workspace ReadOnly Parcel", cdictId);
+    parcelId = hasura.createParcel("Workspace ReadOnly Parcel", cdictId);
   }
 
   @AfterAll
   static void afterAll() throws IOException {
     // Cleanup parcel and dictionary
-    hasura.deleteMockCommandDictionary(cdictId);
-    hasura.deleteMockParcel(parcelId);
+    hasura.deleteCommandDictionary(cdictId);
+    hasura.deleteParcel(parcelId);
 
     // Cleanup Requests
     wsServer.close();

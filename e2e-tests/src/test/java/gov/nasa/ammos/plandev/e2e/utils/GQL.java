@@ -26,6 +26,30 @@ public enum GQL {
         workspace_id
       }
     }"""),
+  ASSIGN_ACTIVITY_TO_SEQUENCE("""
+    mutation InsertSequenceToActivity($input: sequence_to_simulated_activity_insert_input!) {
+      sequence: insert_sequence_to_simulated_activity_one(
+        object: $input,
+        on_conflict: {
+          constraint: sequence_to_simulated_activity_primary_key,
+          update_columns: [seq_id]
+        }
+      ) {
+        seq_id
+      }
+    }"""),
+  APPLY_SEQUENCE_FILTER("""
+    mutation ApplyActivitiesByFilter($filterId: Int!, $simulationDatasetId: Int!, $seqId: String!, $timeRangeEnd: String!, $timeRangeStart: String!) {
+      result: assignActivitiesByFilter(
+        filterId: $filterId,
+        simulationDatasetId: $simulationDatasetId,
+        seqId: $seqId,
+        timeRangeEnd: $timeRangeEnd,
+        timeRangeStart: $timeRangeStart
+      ) {
+        success
+      }
+    }"""),
   ASSIGN_TEMPLATE_TO_SIMULATION("""
     mutation AssignTemplateToSimulation($simulation_id: Int!, $simulation_template_id: Int!) {
       update_simulation_by_pk(pk_columns: {id: $simulation_id}, _set: {simulation_template_id: $simulation_template_id}) {
@@ -144,6 +168,14 @@ public enum GQL {
         id
       }
     }"""),
+  CREATE_REAL_DICTIONARY("""
+   mutation putDictionary($dictionary: String!) {
+      dict: uploadDictionary(dictionary: $dictionary, persistDictionaryToFilesystem: false) {
+        command
+        parameter
+        channel
+      }
+   }"""),
   CREATE_PARCEL("""
     mutation CreateParcel($parcel: parcel_insert_input!) {
       parcel: insert_parcel_one(object: $parcel) {
@@ -178,6 +210,32 @@ public enum GQL {
         goal_id
         goal_invocation_id
         priority
+      }
+    }"""),
+  CREATE_SEQUENCE("""
+    mutation CreateExpansionSequence($seq_id: String!, $simulation_dataset_id: Int!) {
+      sequence: insert_sequence_one(object: { seq_id: $seq_id, simulation_dataset_id: $simulation_dataset_id }) {
+        seq_id
+      }
+    }"""),
+  CREATE_SEQUENCE_TEMPLATE("""
+    mutation CreateSequenceTemplate(
+      $name: String!,
+      $parcelId: Int!,
+      $modelId: Int!,
+      $activityTypeName: String!,
+      $language: String!,
+      $templateDefinition: String!
+    ) {
+      template: addTemplate(
+        name: $name,
+        parcelId: $parcelId,
+        modelId: $modelId,
+        activityTypeName: $activityTypeName,
+        language: $language,
+        templateDefinition: $templateDefinition
+      ) {
+        id
       }
     }"""),
   CREATE_USER("""
@@ -254,9 +312,21 @@ public enum GQL {
         id
       }
     }"""),
-  DELETE_MOCK_COMMAND_DICTIONARY("""
-    mutation DeleteMockCommandDictionary($id: Int!) {
+  DELETE_CHANNEL_DICTIONARY("""
+    mutation DeleteChannelDictionary($id: Int!) {
+      delete_channel_dictionary_by_pk(id: $id) {
+        id
+      }
+    }"""),
+  DELETE_COMMAND_DICTIONARY("""
+    mutation DeleteCommandDictionary($id: Int!) {
       delete_command_dictionary_by_pk(id: $id) {
+        id
+      }
+    }"""),
+  DELETE_PARAMETER_DICTIONARY("""
+    mutation DeleteParameterDictionary($id: Int!) {
+      delete_parameter_dictionary_by_pk(id: $id) {
         id
       }
     }"""),
@@ -303,6 +373,18 @@ public enum GQL {
         name
       }
     }"""),
+  DELETE_SEQUENCE("""
+    mutation DeleteSequence($seqId: String!, $simDatasetId: Int!) {
+      delete_sequence_by_pk(seq_id: $seqId, simulation_dataset_id: $simDatasetId) {
+        seq_id
+      }
+    }"""),
+  DELETE_SEQUENCE_TEMPLATE("""
+    mutation DeleteSeqTemplate($templateId: Int!) {
+      delete_sequence_template_by_pk(id: $templateId) {
+        id
+      }
+    }"""),
   DELETE_SIMULATION_PRESET("""
     mutation DeleteSimPreset($templateId: Int!) {
       delete_simulation_template_by_pk(id: $templateId) {
@@ -314,6 +396,13 @@ public enum GQL {
       delete_users_by_pk(username: $username) {
         username
         default_role
+      }
+    }"""),
+  EXPAND_ALL_SEQ_TEMPLATES("""
+    mutation expandSeqTemplates($simulationDatasetId: Int!, $modelId: Int!, $seqIds: [String!]!,  $force: Boolean) {
+      expandAllTemplates(simulationDatasetId: $simulationDatasetId, modelId: $modelId, seqIds: $seqIds, force: $force) {
+        expandedSequencesBySeqId
+        success
       }
     }"""),
   EXTEND_EXTERNAL_DATASET("""
@@ -427,6 +516,16 @@ public enum GQL {
             }
           }
         }
+      }
+    }"""),
+  GET_EXPANDED_TEMPLATES("""
+    query GetExpandedTemplates($simDatasetId: Int!, $seqId: String!) {
+      templates: expanded_templates(where: {_and: {simulation_dataset_id: {_eq: $simDatasetId}, seq_id: {_eq: $seqId}}}) {
+        id
+        seq_id
+        simulation_dataset_id
+        expanded_template
+        created_at
       }
     }"""),
   GET_MODEL_EVENT_LOGS("""
@@ -674,6 +773,19 @@ public enum GQL {
         }
       }
     }"""),
+  INSERT_CONSTRAINT("""
+    mutation InsertConstraint($constraint: constraint_definition_insert_input!) {
+      constraint: insert_constraint_definition_one(object: $constraint) {
+        constraint_id
+      }
+    }"""),
+  INSERT_MODEL_SPEC_CONSTRAINT("""
+    mutation insertConstraintAssignToModelSpec($constraint: constraint_model_specification_insert_input!) {
+      constraint: insert_constraint_model_specification_one(object: $constraint){
+        constraint_id
+        invocation_id
+      }
+    }"""),
   INSERT_PLAN_SPEC_CONSTRAINT("""
     mutation insertConstraintAssignToPlanSpec($constraint: constraint_specification_insert_input!) {
       constraint: insert_constraint_specification_one(object: $constraint){
@@ -709,6 +821,12 @@ public enum GQL {
     mutation InsertSpan($span: span_insert_input!){
       span: insert_span_one(object: $span) {
         span_id
+      }
+    }"""),
+  INSERT_SEQUENCE_FILTER("""
+    mutation InsertSequenceFilter($definition: sequence_filter_insert_input!) {
+      sequenceFilter: insert_sequence_filter_one(object: $definition) {
+        id
       }
     }"""),
   SCHEDULE("""
@@ -875,6 +993,13 @@ public enum GQL {
         simulation_end_time: $simulation_end_time}) {
         affected_rows
        }
+    }"""),
+  UPDATE_SIMULATION_STATUS("""
+    mutation updateSimulationBounds($simulationDatasetId: Int!, $status: request_status!) {
+      update_simulation_dataset_by_pk(pk_columns: {id: $simulationDatasetId}, _set: {status: $status}) {
+        id
+        status
+      }
     }""");
   public final String query;
   GQL(String query) {

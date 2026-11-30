@@ -1644,6 +1644,72 @@ public class HasuraRequests implements AutoCloseable {
     return ConstraintRequest.fromJSON(constraintRequest);
   }
 
+  /**
+   * Insert a new procedural constraint, not attached to any plan or model.
+   * @return the constraint id
+   */
+  public int insertProceduralConstraint(String name, String description, int jarId) throws IOException {
+    final var constraintMetadataBuilder = Json.createObjectBuilder()
+                                              .add("name", name)
+                                              .add("description", description);
+
+    final var constraintDefinitionBuilder = Json.createObjectBuilder()
+                                                .add("type", "JAR")
+                                                .add("uploaded_jar_id", jarId)
+                                                .add("metadata", Json.createObjectBuilder()
+                                                                     .add("data", constraintMetadataBuilder));
+    final var variables = Json.createObjectBuilder()
+                              .add("constraint", constraintDefinitionBuilder)
+                              .build();
+    return makeRequest(GQL.INSERT_CONSTRAINT, variables)
+        .getJsonObject("constraint")
+        .getInt("constraint_id");
+  }
+
+  /**
+   * Insert a new EDSL constraint, not attached to any plan or model.
+   * @return the constraint id
+   */
+  public int insertEDSLConstraint(String name, String description, String definition) throws IOException {
+    final var constraintMetadataBuilder = Json.createObjectBuilder()
+                                              .add("name", name)
+                                              .add("description", description);
+
+    final var constraintDefinitionBuilder = Json.createObjectBuilder()
+                                                .add("type", "EDSL")
+                                                .add("definition", definition)
+                                                .add("metadata", Json.createObjectBuilder()
+                                                                     .add("data", constraintMetadataBuilder));
+    final var variables = Json.createObjectBuilder()
+                              .add("constraint", constraintDefinitionBuilder)
+                              .build();
+    return makeRequest(GQL.INSERT_CONSTRAINT, variables)
+        .getJsonObject("constraint")
+        .getInt("constraint_id");
+  }
+
+  public ConstraintInvocationId insertModelConstraint(String name, int modelId, String definition, String description) throws IOException {
+    final var constraintInsertBuilder = Json.createObjectBuilder()
+                                            .add("model_id", modelId)
+                                            .add("constraint_metadata",
+                                                 Json.createObjectBuilder()
+                                                     .add("data",
+                                                          Json.createObjectBuilder()
+                                                              .add("name", name)
+                                                              .add("description", description)
+                                                              .add("versions",
+                                                                   Json.createObjectBuilder()
+                                                                       .add("data",
+                                                                            Json.createObjectBuilder()
+                                                                                .add("definition", definition)))));
+    final var variables = Json.createObjectBuilder().add("constraint", constraintInsertBuilder).build();
+    final var resp = makeRequest(GQL.INSERT_MODEL_SPEC_CONSTRAINT, variables).getJsonObject("constraint");
+    return new ConstraintInvocationId(
+        resp.getInt("constraint_id"),
+        resp.getInt("invocation_id")
+    );
+  }
+
   public ConstraintInvocationId insertPlanConstraint(String name, int planId, String definition, String description) throws IOException {
     final var constraintInsertBuilder = Json.createObjectBuilder()
                                             .add("plan_id", planId)
@@ -1666,6 +1732,22 @@ public class HasuraRequests implements AutoCloseable {
     );
   }
 
+  /**
+   * Add an invocation of an existing constraint to a plan.
+   * @return the generated invocation id
+   */
+  public ConstraintInvocationId insertPlanConstraint(int planId, int constraintId) throws IOException {
+    final var constraintInsertBuilder = Json.createObjectBuilder()
+                                            .add("plan_id", planId)
+                                            .add("constraint_id", constraintId);
+    final var variables = Json.createObjectBuilder().add("constraint", constraintInsertBuilder).build();
+    final var resp = makeRequest(GQL.INSERT_PLAN_SPEC_CONSTRAINT, variables).getJsonObject("constraint");
+    return new ConstraintInvocationId(
+        resp.getInt("constraint_id"),
+        resp.getInt("invocation_id")
+    );
+  }
+
   public void updateConstraintArguments(ConstraintInvocationId constraintId, JsonObject arguments) throws IOException {
     final var variables = Json.createObjectBuilder()
                               .add("invocation_id", constraintId.invocationId())
@@ -1674,17 +1756,17 @@ public class HasuraRequests implements AutoCloseable {
     makeRequest(GQL.UPDATE_CONSTRAINT_ARGUMENTS, variables);
   }
 
-  public void updatePlanConstraintSpecVersion(int invocationId, int constraintRevision) throws IOException {
+  public void updatePlanConstraintSpecVersion(ConstraintInvocationId invocationId, int constraintRevision) throws IOException {
     final var variables = Json.createObjectBuilder()
-                              .add("invocation_id", invocationId)
+                              .add("invocation_id", invocationId.invocationId())
                               .add("constraint_revision", constraintRevision)
                               .build();
     makeRequest(GQL.UPDATE_CONSTRAINT_SPEC_VERSION, variables);
   }
 
-  public void updatePlanConstraintSpecEnabled(int invocationId, boolean enabled) throws IOException {
+  public void updatePlanConstraintSpecEnabled(ConstraintInvocationId invocationId, boolean enabled) throws IOException {
     final var variables = Json.createObjectBuilder()
-                              .add("invocation_id", invocationId)
+                              .add("invocation_id", invocationId.invocationId())
                               .add("enabled", enabled)
                               .build();
     makeRequest(GQL.UPDATE_CONSTRAINT_SPEC_ENABLED, variables);
@@ -1698,6 +1780,17 @@ public class HasuraRequests implements AutoCloseable {
     return makeRequest(GQL.UPDATE_CONSTRAINT, variables).getJsonObject("constraint").getInt("revision");
   }
 
+  /**
+   * Remove an invocation of a constraint from a plan's specification
+   */
+  public void deleteConstraintInvocationPlanSpec(ConstraintInvocationId invocationId) throws IOException {
+    final var variables = Json.createObjectBuilder().add("invocationId", invocationId.invocationId()).build();
+    makeRequest(GQL.DELETE_CONSTRAINT_FROM_PLAN_SPEC, variables);
+  }
+
+  /**
+   * Delete a constraint
+   */
   public void deleteConstraint(int constraintId) throws IOException {
     final var variables = Json.createObjectBuilder().add("id", constraintId).build();
     makeRequest(GQL.DELETE_CONSTRAINT, variables);

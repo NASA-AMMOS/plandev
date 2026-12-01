@@ -1465,6 +1465,38 @@ public class PlanCollaborationTests {
 
   @Nested
   class MergeRequestTests{
+
+    @Test
+    void mergePermissionsUseTheRequestedFunction() throws SQLException {
+      final String insufficientPrivilege = "42501";
+      final var sourceOwner = merlinHelper.user;
+      final int sourcePlan = merlinHelper.insertPlan(missionModelId, sourceOwner.name());
+      // duplicatePlan assigns the target to a different test user.
+      final int targetPlan = duplicatePlan(sourcePlan, "Target");
+      final int requestId = createMergeRequest(targetPlan, sourcePlan);
+
+      try (final var check = connection.prepareStatement(
+          "call permissions.check_merge_permissions(?::permissions.function_permission_key, ?, ?::json)")) {
+        check.setInt(2, requestId);
+        check.setString(3, sourceOwner.session());
+
+        // The caller (sourceOwner) owns only the source plan. They can withdraw their proposal,
+        // but only the target owner can accept (commit) it.
+        check.setString(1, "commit_merge");
+        final var wrongOwner = assertThrows(SQLException.class, () -> check.execute());
+        assertEquals(insufficientPrivilege, wrongOwner.getSQLState());
+
+        check.setString(1, "withdraw_merge_rq");
+        assertDoesNotThrow(() -> { check.execute(); });
+
+        // Keep the withdrawal operation and switch callers. The viewer role has no withdrawal permission.
+        check.setString(3, merlinHelper.viewer.session());
+        final var missingPermission = assertThrows(SQLException.class, () -> check.execute());
+        assertEquals(insufficientPrivilege, missingPermission.getSQLState());
+        assertTrue(missingPermission.getMessage().contains("role 'viewer' is not permitted to run 'withdraw_merge_rq'"));
+      }
+    }
+
     /**
      * First, check that it fails if plan_id_supplying is invalid and plan_id_receiving is valid
      * Then, check that it fails if plan_id_supplying is valid and plan_id_receiving is invalid

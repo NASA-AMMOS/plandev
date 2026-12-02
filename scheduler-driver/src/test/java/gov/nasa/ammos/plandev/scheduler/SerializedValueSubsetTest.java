@@ -78,7 +78,7 @@ public class SerializedValueSubsetTest {
   @Test
   public void testSubsetEqualityValuesDecimal(){
     final var reference = SerializedValue.of(BigDecimal.valueOf(122.56));
-    final var sameValue = SerializedValue.of(BigDecimal.valueOf(122.56));
+    final var sameValue = SerializedValue.of(new BigDecimal("122.560"));
     final var differentValue = SerializedValue.of(BigDecimal.valueOf(122.57));
     final var differentType = SerializedValue.of(11);
     assertTrue(subsetOrEqual(reference, sameValue));

@@ -535,7 +535,7 @@ public record ActivityExpression(
       @Override
       public Boolean onNumeric(final BigDecimal value) {
         final var argumentsAsNumeric = superset.asNumeric();
-        return argumentsAsNumeric.map(bigDecimal -> bigDecimal.equals(value)).orElse(false);
+        return argumentsAsNumeric.map(bigDecimal -> bigDecimal.compareTo(value) == 0).orElse(false);
       }
 
       @Override

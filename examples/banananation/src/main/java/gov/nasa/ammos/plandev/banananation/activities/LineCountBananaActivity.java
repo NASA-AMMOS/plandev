@@ -25,8 +25,8 @@ public final class LineCountBananaActivity {
 
   @EffectModel
   public void run(final Mission mission) {
-    try {
-      mission.lineCount.set((int)Files.lines(path).count());
+    try (final var lines = Files.lines(path)) {
+      mission.lineCount.set((int) lines.count());
     } catch (IOException e) {
       throw new Error(e);
     }

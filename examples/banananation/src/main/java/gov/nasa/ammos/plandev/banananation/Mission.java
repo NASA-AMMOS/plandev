@@ -56,8 +56,8 @@ public final class Mission {
   }
 
   private static int countLines(final Path path) {
-    try {
-      return (int)Files.lines(path).count();
+    try (final var lines = Files.lines(path)) {
+      return (int) lines.count();
     } catch (IOException e) {
       throw new Error(e);
     }

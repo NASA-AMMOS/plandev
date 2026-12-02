@@ -59,8 +59,9 @@ public final class PreparedStatements {
    * Call this before any statement that requires intervals to be serialized.
    */
   public static void setIntervalStyle(final Connection connection, final PGIntervalStyle style) throws SQLException {
-    final var prepared = connection.prepareStatement(intervalStylePrefix + "'" + style + "';");
-    prepared.execute();
+    try (final var prepared = connection.prepareStatement(intervalStylePrefix + "'" + style + "';")) {
+      prepared.execute();
+    }
   }
 
   public static void setTimestamp(final PreparedStatement statement, final int parameter, final Timestamp argument)

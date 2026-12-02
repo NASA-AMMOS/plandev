@@ -13,6 +13,7 @@ spec:
       labels:
         app: plandev-ui
     spec:
+      automountServiceAccountToken: false
       containers:
         - env:
             - name: ORIGIN

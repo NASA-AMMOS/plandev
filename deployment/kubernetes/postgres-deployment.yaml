@@ -13,6 +13,7 @@ spec:
       labels:
         app: postgres
     spec:
+      automountServiceAccountToken: false
       containers:
         - name: postgres
           image: ghcr.io/nasa-ammos/plandev-postgres:develop

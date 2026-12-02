@@ -13,6 +13,7 @@ spec:
       labels:
         app: plandev-scheduler-worker
     spec:
+      automountServiceAccountToken: false
       containers:
         - name: plandev-scheduler-worker
           image: ghcr.io/nasa-ammos/plandev-scheduler-worker:develop

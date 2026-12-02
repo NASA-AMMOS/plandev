@@ -89,7 +89,7 @@ jobs:
           RESULTS_ENV_VAR_NAME: RESULTS_DIR
         # save this field as a reusable YAML anchor
         run: &post-process-codeql-output |
-          python3 -m pip install nasa-scrub==3.0
+          python3 -m pip install --only-binary=:all: nasa-scrub==3.0.2
 
           results_dir=`realpath ${{ github.workspace }}/../results`
           sarif_files=`find $results_dir -name '*.sarif'`
@@ -100,11 +100,6 @@ jobs:
 
             python3 -m scrub.tools.parsers.translate_results $sarif_file $output_file ${{ github.workspace }} sarifv2.1.0
           done
-
-          # TEMPORARY WORKAROUND: remove this once nasa-scrub emits valid SARIF 2.1.0.
-          # https://github.com/nasa/scrub/issues/118
-          python3 .github/scripts/repair-scrub-sarif.py "$results_dir"
-          # END TEMPORARY WORKAROUND
 
           echo "$RESULTS_ENV_VAR_NAME=$results_dir" >> $GITHUB_ENV
 

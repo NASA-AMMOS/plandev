@@ -13,6 +13,7 @@ spec:
       labels:
         app: plandev-merlin-worker
     spec:
+      automountServiceAccountToken: false
       containers:
         - name: plandev-merlin-worker
           image: ghcr.io/nasa-ammos/plandev-merlin-worker:develop

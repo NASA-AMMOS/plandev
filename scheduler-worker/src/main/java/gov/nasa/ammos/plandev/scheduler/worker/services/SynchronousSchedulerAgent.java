@@ -547,8 +547,7 @@ public record SynchronousSchedulerAgent(
   public static String getImplementingClassName(final Path jarPath, final String name, final String version)
   throws SchedulerModelLoadException
   {
-    try {
-      final var jarFile = new JarFile(jarPath.toFile());
+    try (final var jarFile = new JarFile(jarPath.toFile())) {
       final var jarEntry = jarFile.getEntry("META-INF/services/" + SchedulerPlugin.class.getCanonicalName());
       if (jarEntry == null) {
         throw new Error("JAR file `" + jarPath + "` did not declare a service called " + SchedulerPlugin.class.getCanonicalName());

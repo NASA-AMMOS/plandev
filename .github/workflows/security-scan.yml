@@ -89,7 +89,7 @@ jobs:
           RESULTS_ENV_VAR_NAME: RESULTS_DIR
         # save this field as a reusable YAML anchor
         run: &post-process-codeql-output |
-          python3 -m pip install nasa-scrub==3.0
+          python3 -m pip install --only-binary=:all: nasa-scrub==3.0
 
           results_dir=`realpath ${{ github.workspace }}/../results`
           sarif_files=`find $results_dir -name '*.sarif'`

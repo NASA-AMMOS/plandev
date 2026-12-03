@@ -26,8 +26,8 @@ public class HasuraRequestFailure extends RuntimeException {
     return responseObject.getJsonObject("extensions");
   }
 
-  // For Hasura Mutation and Function failures, database errors will be nested inside
-  // deep inside the "extensions" field
+  // For Hasura Action failures with a status code of 5XX, Hasura Mutation failures, and Hasura Function failures,
+  // errors will be nested inside an "internal" field within the "extensions" object.
   public JsonObject getDatabaseError() {
     return getActionError().getJsonObject("internal").getJsonObject("error");
   }

@@ -115,7 +115,7 @@ public class ExternalEventConstraintTests extends ProceduralTestingSetup {
                          .add("derivationGroup", NULL_VALUE)
                          .add("sourceKey", NULL_VALUE)
                          .build();
-    hasura.updateConstraintArguments(procedureId.invocationId(), args);
+    hasura.updateConstraintArguments(procedureId, args);
 
     // run it
     hasura.awaitSimulation(planId);
@@ -171,7 +171,7 @@ public class ExternalEventConstraintTests extends ProceduralTestingSetup {
                          .add("eventType", NULL_VALUE)
                          .add("sourceKey", NULL_VALUE)
                          .build();
-    hasura.updateConstraintArguments(procedureId.invocationId(), args);
+    hasura.updateConstraintArguments(procedureId, args);
 
     // run it
     hasura.awaitSimulation(planId);
@@ -220,7 +220,7 @@ public class ExternalEventConstraintTests extends ProceduralTestingSetup {
                          .add("derivationGroup", derivationGroup)
                          .add("eventType", NULL_VALUE)
                          .build();
-    hasura.updateConstraintArguments(procedureId.invocationId(), args);
+    hasura.updateConstraintArguments(procedureId, args);
 
     // run it
     hasura.awaitSimulation(planId);
@@ -289,7 +289,7 @@ public class ExternalEventConstraintTests extends ProceduralTestingSetup {
     uploadConstraint("ExternalEventPresenceConstraint");
 
     // update constraint arguments
-    hasura.updateConstraintArguments(procedureId.invocationId(), constraintArgs);
+    hasura.updateConstraintArguments(procedureId, constraintArgs);
 
     // run it
     hasura.awaitSimulation(planId);
@@ -314,7 +314,7 @@ public class ExternalEventConstraintTests extends ProceduralTestingSetup {
                          .add("derivationGroup", externalEventUtils.alternateDerivationGroup())
                          .add("sourceKey", externalEventUtils.alternateSourceKey())
                          .build();
-    hasura.updateConstraintArguments(procedureId.invocationId(), args);
+    hasura.updateConstraintArguments(procedureId, args);
 
     // run it
     hasura.awaitSimulation(planId);
@@ -355,7 +355,7 @@ public class ExternalEventConstraintTests extends ProceduralTestingSetup {
                          .add("eventType", eventType)
                          .add("codeValue", "B")
                          .build();
-    hasura.updateConstraintArguments(procedureId.invocationId(), args);
+    hasura.updateConstraintArguments(procedureId, args);
 
     // run it
     hasura.awaitSimulation(planId);
@@ -393,7 +393,7 @@ public class ExternalEventConstraintTests extends ProceduralTestingSetup {
 
     // update constraint arguments
     final var args = Json.createObjectBuilder().add("eventType", eventType).build();
-    hasura.updateConstraintArguments(procedureId.invocationId(), args);
+    hasura.updateConstraintArguments(procedureId, args);
 
 
     // add hour long activities

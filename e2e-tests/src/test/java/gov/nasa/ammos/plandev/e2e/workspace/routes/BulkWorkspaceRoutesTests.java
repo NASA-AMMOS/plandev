@@ -66,14 +66,14 @@ public class BulkWorkspaceRoutesTests {
 
     // Set up parcel and dictionary to use across the tests
     cdictId = hasura.createMockCommandDictionary("Bulk Workspace Routes Test", "Workspace E2E Test");
-    parcelId = hasura.createMockParcel("Bulk Workspace Routes Parcel", cdictId);
+    parcelId = hasura.createParcel("Bulk Workspace Routes Parcel", cdictId);
   }
 
   @AfterAll
   static void afterAll() throws IOException {
     // Cleanup parcel and dictionary
-    hasura.deleteMockCommandDictionary(cdictId);
-    hasura.deleteMockParcel(parcelId);
+    hasura.deleteCommandDictionary(cdictId);
+    hasura.deleteParcel(parcelId);
 
     // Cleanup Requests
     wsServer.close();

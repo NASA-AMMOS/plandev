@@ -3,6 +3,7 @@ package gov.nasa.ammos.plandev.e2e;
 import com.microsoft.playwright.Playwright;
 import gov.nasa.ammos.plandev.e2e.types.ConstraintActionResponse;
 import gov.nasa.ammos.plandev.e2e.types.ConstraintError;
+import gov.nasa.ammos.plandev.e2e.types.ConstraintInvocationId;
 import gov.nasa.ammos.plandev.e2e.types.ExternalDataset.ProfileInput;
 import gov.nasa.ammos.plandev.e2e.types.ExternalDataset.ProfileInput.ProfileSegmentInput;
 import gov.nasa.ammos.plandev.e2e.types.ValueSchema;
@@ -375,10 +376,11 @@ public class EDSLConstraintsTests {
    */
   @Test
   void constraintVersionLocking() throws IOException {
+    final var constraintInvocationId = new ConstraintInvocationId(constraintId, invocationId);
     hasura.awaitSimulation(planId);
 
     // Update the plan's constraint specification to use a specific version
-    hasura.updatePlanConstraintSpecVersion(constraintId, 0);
+    hasura.updatePlanConstraintSpecVersion(constraintInvocationId, 0);
 
     // Update definition to have invalid syntax
     final int newRevision = hasura.updateConstraintDefinition(
@@ -396,7 +398,7 @@ public class EDSLConstraintsTests {
     assertTrue(initConstraint.result().isPresent());
 
     // Update constraint spec to use invalid definition
-    hasura.updatePlanConstraintSpecVersion(invocationId, newRevision);
+    hasura.updatePlanConstraintSpecVersion(constraintInvocationId, newRevision);
 
     // Check constraints -- should fail
     final var badDefinitionResults = hasura.checkConstraintsJustResults(planId);
@@ -414,7 +416,7 @@ public class EDSLConstraintsTests {
           badConstraint.errors().get(1).message());
 
     // Update constraint spec to use initial definition
-    hasura.updatePlanConstraintSpecVersion(invocationId, 0);
+    hasura.updatePlanConstraintSpecVersion(constraintInvocationId, 0);
 
     // Check constraints -- should match
     assertEquals(initResults, hasura.checkConstraintsJustResults(planId));
@@ -432,10 +434,8 @@ public class EDSLConstraintsTests {
         "error :-(",
         "constraint that shouldn't compile");
 
-    final var invocationId = problemConstraintId.invocationId();
-
     try {
-      hasura.updatePlanConstraintSpecEnabled(invocationId, false);
+      hasura.updatePlanConstraintSpecEnabled(problemConstraintId, false);
 
       // Check constraints -- Validate that only the enabled constraint is included
       final var initResults = hasura.checkConstraintsJustResults(planId);
@@ -444,7 +444,7 @@ public class EDSLConstraintsTests {
       assertTrue(initResults.getFirst().success());
 
       // Enable disabled constraint
-      hasura.updatePlanConstraintSpecEnabled(invocationId, true);
+      hasura.updatePlanConstraintSpecEnabled(problemConstraintId, true);
 
       // Check constraints -- Validate that the other constraint is present and a failure
       final var results = hasura.checkConstraintsJustResults(planId);

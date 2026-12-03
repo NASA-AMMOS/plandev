@@ -42,7 +42,7 @@ public class BasicConstraintTests extends ProceduralTestingSetup {
       );
 
       // Disable the noMessageConstraint by default
-      hasura.updatePlanConstraintSpecEnabled(noMessageConstraintId.invocationId(), false);
+      hasura.updatePlanConstraintSpecEnabled(noMessageConstraintId, false);
     }
   }
 
@@ -78,7 +78,7 @@ public class BasicConstraintTests extends ProceduralTestingSetup {
   @Test
   void executeConstraintRunWithArguments() throws IOException {
     final var args = Json.createObjectBuilder().add("upperBound", 10).build();
-    hasura.updateConstraintArguments(fruitThresholdConstraintId.invocationId(), args);
+    hasura.updateConstraintArguments(fruitThresholdConstraintId, args);
     hasura.awaitSimulation(planId);
     final var resp = hasura.checkConstraints(planId);
     assertTrue(resp.constraintsRun().getFirst().success());
@@ -95,12 +95,12 @@ public class BasicConstraintTests extends ProceduralTestingSetup {
   @Test
   void messageReturnedIfPresent() throws IOException {
     // Enable the NoMessageConstraint
-    hasura.updatePlanConstraintSpecEnabled(noMessageConstraintId.invocationId(), true);
+    hasura.updatePlanConstraintSpecEnabled(noMessageConstraintId, true);
 
     // Assign args to the constraints
     final var args = Json.createObjectBuilder().add("upperBound", 10).build();
-    hasura.updateConstraintArguments(fruitThresholdConstraintId.invocationId(), args);
-    hasura.updateConstraintArguments(noMessageConstraintId.invocationId(), args);
+    hasura.updateConstraintArguments(fruitThresholdConstraintId, args);
+    hasura.updateConstraintArguments(noMessageConstraintId, args);
 
     // Get Constraint Results
     hasura.awaitSimulation(planId);

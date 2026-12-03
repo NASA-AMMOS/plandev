@@ -60,7 +60,7 @@ public class EDSLConstraintsTests {
     // Insert the Mission Model
     try (final var gateway = new GatewayRequests(playwright)) {
       modelId = hasura.createMissionModel(
-          gateway.uploadJarFile(),
+          gateway.getBanananationJarId(),
           "Banananation (e2e tests)",
           "plandev_e2e_tests",
           "Constraints Tests");

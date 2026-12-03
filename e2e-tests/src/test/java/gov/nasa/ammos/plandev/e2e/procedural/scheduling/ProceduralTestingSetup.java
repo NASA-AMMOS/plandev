@@ -45,7 +45,7 @@ public abstract class ProceduralTestingSetup {
   void beforeEach() throws IOException, InterruptedException {
     try (final var gateway = new GatewayRequests(playwright)) {
       modelId = hasura.createMissionModel(
-          gateway.uploadJarFile(),
+          gateway.getBanananationJarId(),
           "Banananation (e2e tests)",
           "plandev_e2e_tests",
           "Proc Scheduling Tests for subclass: %s".formatted(this.getClass().getSimpleName()));

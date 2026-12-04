@@ -33,9 +33,9 @@ public final class SchedulerWorkerAppDriver {
   private static final Logger logger = LoggerFactory.getLogger(SchedulerWorkerAppDriver.class);
 
   public static void main(String[] args) throws Exception {
-    final var config = loadConfiguration();
+    final var configuration = loadConfiguration();
 
-    final var merlinDatabaseService = new GraphQLMerlinDatabaseService(config.merlinGraphqlURI(), config.hasuraGraphQlAdminSecret());
+    final var merlinDatabaseService = new GraphQLMerlinDatabaseService(configuration.merlinGraphqlURI(), configuration.hasuraGraphQlAdminSecret());
 
     final SchedulingDSLCompilationService schedulingDSLCompilationService;
     try {
@@ -46,7 +46,7 @@ public final class SchedulerWorkerAppDriver {
 
     Runtime.getRuntime().addShutdownHook(new Thread(schedulingDSLCompilationService::close));
 
-    final var store = config.store();
+    final var store = configuration.store();
     if (!(store instanceof final PostgresStore postgresStore)) {
       throw new UnexpectedSubtypeError(Store.class, store);
     }
@@ -71,8 +71,8 @@ public final class SchedulerWorkerAppDriver {
     final var specificationService = new SpecificationService(stores.specifications());
     final var scheduleAgent = new SynchronousSchedulerAgent(specificationService,
         merlinDatabaseService,
-        config.merlinFileStore(),
-        config.outputMode(),
+        configuration.merlinFileStore(),
+        configuration.outputMode(),
         schedulingDSLCompilationService);
 
     final var notificationQueue = new LinkedBlockingQueue<PostgresSchedulingRequestNotificationPayload>();
@@ -80,8 +80,15 @@ public final class SchedulerWorkerAppDriver {
     final var canceledListener = new SchedulingCanceledListener();
     final var listenThread = listenAction.registerListener(canceledListener);
 
-    try(final var app = Javalin.create().start(8080)) {
-      app.get("/health", ctx -> ctx.status(200));
+    final var app = Javalin.create(config -> {
+      config.concurrency.useVirtualThreads = true;
+      config.startup.showJavalinBanner = false;
+      config.router.ignoreTrailingSlashes = true;
+      config.routes.get("/health", ctx -> ctx.status(200));
+    });
+
+    try {
+      app.start(8080);
 
       while (listenThread.isAlive()) {
         final var notification = notificationQueue.poll(1, TimeUnit.MINUTES);
@@ -107,7 +114,7 @@ public final class SchedulerWorkerAppDriver {
               new ScheduleRequest(specificationId, revisionData),
               writer,
               canceledListener,
-              config.maxCachedSimulationEngines());
+              configuration.maxCachedSimulationEngines());
         } catch (final Throwable ex) {
           final var formattedError = new FormattedError(
               FormattedError.AerieService.SCHEDULER_WORKER,
@@ -126,8 +133,9 @@ public final class SchedulerWorkerAppDriver {
         }
       }
     } finally {
-      // Kill the listen thread
+      // Kill the listen thread and server
       listenThread.interrupt();
+      app.stop();
     }
   }
 

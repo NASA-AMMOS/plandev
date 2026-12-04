@@ -12,6 +12,8 @@ export type Env = {
   PLANDEV_DB: string;
   PLANDEV_DB_HOST: string;
   PLANDEV_DB_PORT: string;
+  PLANDEV_DB_SSL_MODE: string;
+  PLANDEV_DB_SSL_ROOT_CERT: string;
   SEQUENCING_DB_USER: string;
   SEQUENCING_DB_PASSWORD: string;
   SEQUENCING_LANGUAGE: SequencingLanguage;
@@ -30,6 +32,8 @@ export const defaultEnv: Env = {
   PLANDEV_DB: 'plandev',
   PLANDEV_DB_HOST: 'localhost',
   PLANDEV_DB_PORT: '5432',
+  PLANDEV_DB_SSL_MODE: '',
+  PLANDEV_DB_SSL_ROOT_CERT: '',
   SEQUENCING_DB_PASSWORD: '',
   SEQUENCING_DB_USER: '',
   SEQUENCING_LANGUAGE: "SeqN" as SequencingLanguage,
@@ -49,6 +53,8 @@ export function getEnv(): Env {
   const PLANDEV_DB = env['PLANDEV_DB'] ?? env['AERIE_DB'] ?? defaultEnv.PLANDEV_DB;
   const PLANDEV_DB_HOST = env['PLANDEV_DB_HOST'] ?? env['AERIE_DB_HOST'] ?? defaultEnv.PLANDEV_DB_HOST;
   const PLANDEV_DB_PORT = env['PLANDEV_DB_PORT'] ?? env['AERIE_DB_PORT'] ?? defaultEnv.PLANDEV_DB_PORT;
+  const PLANDEV_DB_SSL_MODE = env['PLANDEV_DB_SSL_MODE'] ?? defaultEnv.PLANDEV_DB_SSL_MODE;
+  const PLANDEV_DB_SSL_ROOT_CERT = env['PLANDEV_DB_SSL_ROOT_CERT'] ?? defaultEnv.PLANDEV_DB_SSL_ROOT_CERT;
   const SEQUENCING_DB_USER = env['SEQUENCING_DB_USER'] ?? defaultEnv.SEQUENCING_DB_USER;
   const SEQUENCING_DB_PASSWORD = env['SEQUENCING_DB_PASSWORD'] ?? defaultEnv.SEQUENCING_DB_PASSWORD;
   const SEQUENCING_LANGUAGE = env['SEQUENCING_LANGUAGE'] as SequencingLanguage ?? defaultEnv.SEQUENCING_LANGUAGE;
@@ -65,6 +71,8 @@ export function getEnv(): Env {
     PLANDEV_DB,
     PLANDEV_DB_HOST,
     PLANDEV_DB_PORT,
+    PLANDEV_DB_SSL_MODE,
+    PLANDEV_DB_SSL_ROOT_CERT,
     SEQUENCING_DB_USER,
     SEQUENCING_DB_PASSWORD,
     SEQUENCING_LANGUAGE,

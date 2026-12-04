@@ -1,6 +1,7 @@
 package gov.nasa.ammos.plandev.scheduler.server;
 
 import java.net.URI;
+import java.util.Optional;
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
 import gov.nasa.ammos.plandev.permissions.PermissionsService;
@@ -133,6 +134,7 @@ public final class SchedulerAppDriver {
       hikariConfig.addDataSourceProperty("portNumber", pgStore.port());
       hikariConfig.addDataSourceProperty("databaseName", pgStore.database());
       hikariConfig.addDataSourceProperty("applicationName", "Scheduler Server");
+      pgStore.sslDataSourceProperties().forEach(hikariConfig::addDataSourceProperty);
       hikariConfig.setUsername(pgStore.user());
       hikariConfig.setPassword(pgStore.password());
 
@@ -178,7 +180,9 @@ public final class SchedulerAppDriver {
             getEnv("PLANDEV_DB_HOST", getEnv("AERIE_DB_HOST", "postgres")),
             Integer.parseInt(getEnv("PLANDEV_DB_PORT", getEnv("AERIE_DB_PORT", "5432"))),
             getEnv("SCHEDULER_DB_USER", ""),
-            getEnv("SCHEDULER_DB_PASSWORD", "")
+            getEnv("SCHEDULER_DB_PASSWORD", ""),
+            Optional.ofNullable(System.getenv("PLANDEV_DB_SSL_MODE")),
+            Optional.ofNullable(System.getenv("PLANDEV_DB_SSL_ROOT_CERT"))
         ),
         URI.create(getEnv("MERLIN_GRAPHQL_URL", "http://localhost:8080/v1/graphql")),
         getEnv("HASURA_GRAPHQL_ADMIN_SECRET", "")

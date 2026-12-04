@@ -56,6 +56,7 @@ public final class SchedulerWorkerAppDriver {
     hikariConfig.addDataSourceProperty("portNumber", postgresStore.port());
     hikariConfig.addDataSourceProperty("databaseName", postgresStore.database());
     hikariConfig.addDataSourceProperty("applicationName", "Scheduler Worker");
+    postgresStore.sslDataSourceProperties().forEach(hikariConfig::addDataSourceProperty);
     hikariConfig.setUsername(postgresStore.user());
     hikariConfig.setPassword(postgresStore.password());
     hikariConfig.setMaximumPoolSize(2);
@@ -148,7 +149,9 @@ public final class SchedulerWorkerAppDriver {
             getEnv("PLANDEV_DB_HOST", getEnv("AERIE_DB_HOST", "postgres")),
             Integer.parseInt(getEnv("PLANDEV_DB_PORT", getEnv("AERIE_DB_PORT", "5432"))),
             getEnv("SCHEDULER_DB_USER", ""),
-            getEnv("SCHEDULER_DB_PASSWORD", "")
+            getEnv("SCHEDULER_DB_PASSWORD", ""),
+            Optional.ofNullable(System.getenv("PLANDEV_DB_SSL_MODE")),
+            Optional.ofNullable(System.getenv("PLANDEV_DB_SSL_ROOT_CERT"))
         ),
         URI.create(getEnv("MERLIN_GRAPHQL_URL", "http://localhost:8080/v1/graphql")),
         Path.of(getEnv("MERLIN_LOCAL_STORE", "/usr/src/app/merlin_file_store")),

@@ -70,8 +70,16 @@ public final class MerlinWorkerAppDriver {
     final var canceledListener = new SimulationCanceledListener();
     final var listenThread = listenAction.registerListener(canceledListener);
 
-    try (final var app = Javalin.create().start(8080)) {
-      app.get("/health", ctx -> ctx.status(200));
+    final var app = Javalin.create(config -> {
+      config.concurrency.useVirtualThreads = true;
+
+      config.startup.showJavalinBanner = false;
+      config.router.ignoreTrailingSlashes = true;
+      config.routes.get("/health", ctx -> ctx.status(200));
+    });
+
+    try {
+      app.start(8080);
 
       while (listenThread.isAlive()) {
         final var notification = notificationQueue.poll(1, TimeUnit.MINUTES);
@@ -120,6 +128,7 @@ public final class MerlinWorkerAppDriver {
     } finally {
       // Kill the listening thread
       listenThread.interrupt();
+      app.stop();
     }
   }
 

@@ -31,7 +31,7 @@ import gov.nasa.ammos.plandev.scheduler.server.services.GenerateSchedulingLibAct
 import gov.nasa.ammos.plandev.scheduler.server.services.ScheduleAction;
 import gov.nasa.ammos.plandev.scheduler.server.services.SchedulerService;
 import gov.nasa.ammos.plandev.scheduler.server.services.SpecificationService;
-import io.javalin.Javalin;
+import io.javalin.config.JavalinState;
 import io.javalin.http.Context;
 import io.javalin.http.HttpResponseException;
 import io.javalin.http.UnauthorizedResponse;
@@ -39,26 +39,39 @@ import io.javalin.plugin.Plugin;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-/**
- * set up mapping between scheduler http endpoints and java method calls
- * @param schedulerService object that will service synchronous scheduling api requests (like goal reordering)
- * @param scheduleAction action that initiates scheduling of a plan and collects results, possibly asynchronously
- * @param generateSchedulingLibAction
- * @param permissionsService service that authorizes action requests
- */
-public record SchedulerBindings(
-    SpecificationService specificationService,
-    SchedulerService schedulerService,
-    ScheduleAction scheduleAction,
-    GenerateSchedulingLibAction generateSchedulingLibAction,
-    PermissionsService permissionsService
-) implements Plugin {
-  public SchedulerBindings {
+
+public class SchedulerBindings extends Plugin<Void> {
+  private final SpecificationService specificationService;
+  private final SchedulerService schedulerService;
+  private final ScheduleAction scheduleAction;
+  private final GenerateSchedulingLibAction generateSchedulingLibAction;
+  private final PermissionsService permissionsService;
+
+  /**
+   * set up mapping between scheduler http endpoints and java method calls
+   * @param schedulerService object that will service synchronous scheduling api requests (like goal reordering)
+   * @param scheduleAction action that initiates scheduling of a plan and collects results, possibly asynchronously
+   * @param generateSchedulingLibAction
+   * @param permissionsService service that authorizes action requests
+   */
+  public SchedulerBindings(
+      SpecificationService specificationService,
+      SchedulerService schedulerService,
+      ScheduleAction scheduleAction,
+      GenerateSchedulingLibAction generateSchedulingLibAction,
+      PermissionsService permissionsService
+  ) {
     Objects.requireNonNull(specificationService);
     Objects.requireNonNull(schedulerService);
     Objects.requireNonNull(scheduleAction);
     Objects.requireNonNull(generateSchedulingLibAction);
     Objects.requireNonNull(permissionsService);
+
+    this.specificationService = specificationService;
+    this.schedulerService = schedulerService;
+    this.scheduleAction = scheduleAction;
+    this.generateSchedulingLibAction = generateSchedulingLibAction;
+    this.permissionsService = permissionsService;
   }
 
   private static final Logger logger = LoggerFactory.getLogger(SchedulerBindings.class);
@@ -69,11 +82,11 @@ public record SchedulerBindings(
    * @param javalin the javalin server object to apply bindings to
    */
   @Override
-  public void apply(final Javalin javalin) {
+  public void onStart (final JavalinState javalin) {
     // Since all of these endpoints are Hasura Actions, toggle Formatted Error writing to Hasura style
     FormattedError.FormattedErrorSerializer.USE_HASURA_FORMATTING = true;
 
-    javalin.routes(() -> {
+    javalin.routes.apiBuilder(() -> {
       before(ctx -> ctx.contentType("application/json"));
 
       path("schedule", () -> post(this::schedule));
@@ -84,47 +97,47 @@ public record SchedulerBindings(
     });
 
     // Default exception handlers for common endpoint exceptions
-    javalin.exception(
+    javalin.routes.exception(
         JsonException.class,
         (ex, ctx) -> ctx.status(400)
                         .json(new FormattedError(AerieService.SCHEDULER_SERVER, ex)));
-    javalin.exception(IOException.class, (ex, ctx) -> {
+    javalin.routes.exception(IOException.class, (ex, ctx) -> {
       final var fe = new FormattedError(AerieService.SCHEDULER_SERVER, ex);
       logger.warn("IO Exception: {}", fe);
       ctx.status(500).json(fe);
     });
-    javalin.exception(
+    javalin.routes.exception(
         SQLException.class, (ex, ctx) -> {
           final var fe = new FormattedError(AerieService.SCHEDULER_SERVER, ex);
           logger.warn("SQL Exception: {}", fe);
           ctx.status(500).json(fe);
         });
-    javalin.exception(
+    javalin.routes.exception(
         DatabaseException.class, (ex, ctx) -> {
       final var fe = new SchedulerFormattedError(ex);
       logger.warn("Database Exception: {}", fe);
       ctx.status(500).json(fe);
     });
-    javalin.exception(
+    javalin.routes.exception(
         UnauthorizedResponse.class, (ex, ctx) -> {
           final var message = ex.getMessage() != null ? ex.getMessage() : "Unauthorized";
           logger.warn("401 Unauthorized: {}", message);
           ctx.status(401).json(new FormattedError(AerieService.SCHEDULER_SERVER, ex));
         });
-    javalin.exception(NumberFormatException.class, (ex, ctx) ->
+    javalin.routes.exception(NumberFormatException.class, (ex, ctx) ->
         ctx.status(400).json(new FormattedError(AerieService.SCHEDULER_SERVER, ex)));
-    javalin.exception(SecurityException.class, (ex, ctx) -> {
+    javalin.routes.exception(SecurityException.class, (ex, ctx) -> {
       final var fe = new FormattedError(AerieService.SCHEDULER_SERVER, ex);
       logger.warn("Security Exception: {}", fe);
       ctx.status(500).json(fe);
     });
-    //javalin.exception(
+    //javalin.routes.exception(
       //  MissionModelLoader.MissionModelLoadException.class, (ex, ctx) ->
         //    ctx.status(500).json(new MerlinFormattedError(ex)));
-    javalin.exception(
+    javalin.routes.exception(
         HttpResponseException.class, (ex, ctx) ->
             ctx.status(ex.getStatus()).json(new FormattedError(AerieService.SCHEDULER_SERVER, "HTTP_RESPONSE_EXCEPTION", ex)));
-    javalin.exception(Exception.class, (ex, ctx) -> {
+    javalin.routes.exception(Exception.class, (ex, ctx) -> {
       // Catch-all for unexpected issues
       final var message = ex.getMessage() != null ? ex.getMessage() : "Unknown error.";
       final var fe = new FormattedError(AerieService.SCHEDULER_SERVER, "UNKNOWN_ERROR", message, ex);

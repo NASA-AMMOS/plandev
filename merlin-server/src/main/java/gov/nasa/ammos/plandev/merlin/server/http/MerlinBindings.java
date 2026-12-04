@@ -10,7 +10,6 @@ import gov.nasa.ammos.plandev.merlin.server.models.InsertExternalSimulationInput
 import gov.nasa.ammos.plandev.merlin.server.models.NonExecutableModel;
 import gov.nasa.ammos.plandev.merlin.server.models.ProcedureLoader;
 import gov.nasa.ammos.plandev.merlin.server.remotes.postgres.DatabaseException;
-import gov.nasa.ammos.plandev.merlin.server.remotes.postgres.FailedUpdateException;
 import gov.nasa.ammos.plandev.permissions.exceptions.PermissionsException;
 import gov.nasa.ammos.plandev.types.SerializedActivity;
 import gov.nasa.ammos.plandev.merlin.protocol.types.InstantiationException;
@@ -25,7 +24,7 @@ import gov.nasa.ammos.plandev.merlin.server.services.MissionModelService;
 import gov.nasa.ammos.plandev.merlin.server.services.PlanService;
 import gov.nasa.ammos.plandev.permissions.HasuraAction;
 import gov.nasa.ammos.plandev.permissions.PermissionsService;
-import io.javalin.Javalin;
+import io.javalin.config.JavalinState;
 import io.javalin.http.Context;
 import io.javalin.http.HttpResponseException;
 import io.javalin.http.UnauthorizedResponse;
@@ -78,7 +77,7 @@ import static io.javalin.apibuilder.ApiBuilder.get;
  * Formally, these interfaces are the ones {@code MerlinBindings} class lifts into the domain of HTTP;
  * an object implementing the interface defines the action to take for each HTTP request in an HTTP-independent way.
  */
-public final class MerlinBindings implements Plugin {
+public final class MerlinBindings extends Plugin<Void> {
   private final MissionModelService missionModelService;
   private final PlanService planService;
   private final GetSimulationResultsAction simulationAction;
@@ -104,11 +103,11 @@ public final class MerlinBindings implements Plugin {
   }
 
   @Override
-  public void apply(final Javalin javalin) {
+  public void onStart(final JavalinState javalin) {
     // Since all of these endpoints are Hasura Actions, toggle Formatted Error writing to Hasura style
     FormattedError.FormattedErrorSerializer.USE_HASURA_FORMATTING = true;
 
-    javalin.routes(() -> {
+    javalin.routes.apiBuilder(() -> {
       before(ctx -> ctx.contentType("application/json"));
 
       path("getSimulationResults", () -> post(this::getSimulationResults));
@@ -134,48 +133,48 @@ public final class MerlinBindings implements Plugin {
     });
 
     // Default exception handlers for common endpoint exceptions
-    javalin.exception(JsonException.class,
+    javalin.routes.exception(JsonException.class,
                       (ex, ctx) -> ctx.status(400)
                                       .json(new FormattedError(FormattedError.AerieService.MERLIN_SERVER, ex)));
-    javalin.exception(NoSuchPlanException.class,
+    javalin.routes.exception(NoSuchPlanException.class,
                       (ex, ctx) -> ctx.status(404).json(new MerlinFormattedError(ex)));
-    javalin.exception(IOException.class, (ex, ctx) -> {
+    javalin.routes.exception(IOException.class, (ex, ctx) -> {
       final var fe = new FormattedError(FormattedError.AerieService.MERLIN_SERVER, ex);
       logger.warn("IO Exception: {}", fe);
       ctx.status(500).json(fe);
     });
-    javalin.exception(
+    javalin.routes.exception(
         SQLException.class, (ex, ctx) -> {
           final var fe = new FormattedError(FormattedError.AerieService.MERLIN_SERVER, ex);
           logger.warn("SQL Exception: {}", fe);
           ctx.status(500).json(fe);
         });
-    javalin.exception(
+    javalin.routes.exception(
         UnauthorizedResponse.class, (ex, ctx) -> {
           final var message = ex.getMessage() != null ? ex.getMessage() : "Unauthorized";
           logger.warn("401 Unauthorized: {}", message);
           ctx.status(401).json(new FormattedError(FormattedError.AerieService.MERLIN_SERVER, ex));
         });
-    javalin.exception(NumberFormatException.class, (ex, ctx) ->
+    javalin.routes.exception(NumberFormatException.class, (ex, ctx) ->
         ctx.status(400).json(new FormattedError(FormattedError.AerieService.MERLIN_SERVER, ex)));
-    javalin.exception(SecurityException.class, (ex, ctx) -> {
+    javalin.routes.exception(SecurityException.class, (ex, ctx) -> {
       final var fe = new FormattedError(FormattedError.AerieService.MERLIN_SERVER, ex);
       logger.warn("Security Exception: {}", fe);
       ctx.status(500).json(fe);
     });
-    javalin.exception(DatabaseException.class, (ex, ctx) -> {
+    javalin.routes.exception(DatabaseException.class, (ex, ctx) -> {
       final var fe = new MerlinFormattedError(ex);
       logger.warn("Database Exception: {}", fe);
       ctx.status(500).json(fe);
     });
-    javalin.exception(MissionModelLoadException.class, (ex, ctx) ->
+    javalin.routes.exception(MissionModelLoadException.class, (ex, ctx) ->
         ctx.status(500).json(new MerlinFormattedError(ex)));
-    javalin.exception(MissionModelNotExecutableException.class, (ex, ctx) ->
+    javalin.routes.exception(MissionModelNotExecutableException.class, (ex, ctx) ->
         ctx.status(400).json(new MerlinFormattedError(ex)));
-    javalin.exception(
+    javalin.routes.exception(
         HttpResponseException.class, (ex, ctx) ->
             ctx.status(ex.getStatus()).json(new FormattedError(FormattedError.AerieService.MERLIN_SERVER, "HTTP_RESPONSE_EXCEPTION", ex)));
-    javalin.exception(Exception.class, (ex, ctx) -> {
+    javalin.routes.exception(Exception.class, (ex, ctx) -> {
       // Catch-all for unexpected issues
       final var message = ex.getMessage() != null ? ex.getMessage() : "Unknown error.";
       final var fe = new FormattedError(FormattedError.AerieService.MERLIN_SERVER, "UNKNOWN_ERROR", message, ex);

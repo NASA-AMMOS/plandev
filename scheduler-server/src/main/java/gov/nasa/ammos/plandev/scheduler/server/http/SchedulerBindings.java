@@ -29,7 +29,6 @@ import gov.nasa.ammos.plandev.scheduler.server.exceptions.SchedulerFormattedErro
 import gov.nasa.ammos.plandev.scheduler.server.remotes.postgres.DatabaseException;
 import gov.nasa.ammos.plandev.scheduler.server.services.GenerateSchedulingLibAction;
 import gov.nasa.ammos.plandev.scheduler.server.services.ScheduleAction;
-import gov.nasa.ammos.plandev.scheduler.server.services.SchedulerService;
 import gov.nasa.ammos.plandev.scheduler.server.services.SpecificationService;
 import io.javalin.config.JavalinState;
 import io.javalin.http.Context;
@@ -42,33 +41,28 @@ import org.slf4j.LoggerFactory;
 
 public class SchedulerBindings extends Plugin<Void> {
   private final SpecificationService specificationService;
-  private final SchedulerService schedulerService;
   private final ScheduleAction scheduleAction;
   private final GenerateSchedulingLibAction generateSchedulingLibAction;
   private final PermissionsService permissionsService;
 
   /**
    * set up mapping between scheduler http endpoints and java method calls
-   * @param schedulerService object that will service synchronous scheduling api requests (like goal reordering)
    * @param scheduleAction action that initiates scheduling of a plan and collects results, possibly asynchronously
    * @param generateSchedulingLibAction
    * @param permissionsService service that authorizes action requests
    */
   public SchedulerBindings(
       SpecificationService specificationService,
-      SchedulerService schedulerService,
       ScheduleAction scheduleAction,
       GenerateSchedulingLibAction generateSchedulingLibAction,
       PermissionsService permissionsService
   ) {
     Objects.requireNonNull(specificationService);
-    Objects.requireNonNull(schedulerService);
     Objects.requireNonNull(scheduleAction);
     Objects.requireNonNull(generateSchedulingLibAction);
     Objects.requireNonNull(permissionsService);
 
     this.specificationService = specificationService;
-    this.schedulerService = schedulerService;
     this.scheduleAction = scheduleAction;
     this.generateSchedulingLibAction = generateSchedulingLibAction;
     this.permissionsService = permissionsService;

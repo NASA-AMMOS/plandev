@@ -1476,16 +1476,24 @@ public class PlanCollaborationTests {
       final int requestId = createMergeRequest(targetPlan, sourcePlan);
 
       try (final var check = connection.prepareStatement(
+          //language=sql
           "call permissions.check_merge_permissions(?::permissions.function_permission_key, ?, ?::json)")) {
         check.setInt(2, requestId);
         check.setString(3, sourceOwner.session());
 
-        // The caller (sourceOwner) owns only the source plan. They can withdraw their proposal,
-        // but only the target owner can accept (commit) it.
-        check.setString(1, "commit_merge");
-        final var wrongOwner = assertThrows(SQLException.class, () -> check.execute());
-        assertEquals(insufficientPrivilege, wrongOwner.getSQLState());
+        // The caller is the source plan owner
+        // Only the *target* owner can review the merge or resolve conflicts, so these should fail
+        for (final var operation : List.of("begin_merge", "cancel_merge", "commit_merge", "deny_merge",
+                                           "set_resolution", "set_resolution_bulk")) {
+          check.setString(1, operation);
+          final var wrongOwner = assertThrows(SQLException.class, () -> check.execute(), operation);
+          assertEquals(insufficientPrivilege, wrongOwner.getSQLState(), operation);
+          final var expectedMessage = "Cannot run '%s': '%s' is not PLAN_OWNER on Target Plan %d (Target)."
+              .formatted(operation, sourceOwner.name(), targetPlan);
+          assertTrue(wrongOwner.getMessage().contains(expectedMessage), wrongOwner.getMessage());
+        }
 
+        // The source owner can withdraw their own proposal.
         check.setString(1, "withdraw_merge_rq");
         assertDoesNotThrow(() -> { check.execute(); });
 

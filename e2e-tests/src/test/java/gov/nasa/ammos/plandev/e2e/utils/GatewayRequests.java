@@ -18,6 +18,7 @@ import java.nio.file.Path;
 public class GatewayRequests implements AutoCloseable {
   private final APIRequestContext request;
   private static String token;
+  private static Integer banananationJarId;
 
   public GatewayRequests(Playwright playwright) throws IOException {
     request = playwright.request().newContext(
@@ -120,10 +121,15 @@ public class GatewayRequests implements AutoCloseable {
   }
 
   /**
-   * Uploads the Banananation JAR
+   * Shares the uploaded Banananation JAR across tests in this JVM.
    */
-  public int uploadJarFile() throws IOException {
-    return uploadJarFile("../examples/banananation/build/libs/banananation.jar");
+  public int getBanananationJarId() throws IOException {
+    synchronized (GatewayRequests.class) {
+      if (banananationJarId == null) {
+        banananationJarId = uploadJarFile("../examples/banananation/build/libs/banananation.jar");
+      }
+      return banananationJarId;
+    }
   }
 
   /**

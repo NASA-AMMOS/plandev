@@ -30,10 +30,8 @@ import gov.nasa.ammos.plandev.permissions.gql.GraphQLPermissionsService;
 import io.javalin.Javalin;
 import io.javalin.plugin.bundled.CorsPluginConfig;
 import org.eclipse.jetty.server.LowResourceMonitor;
-import org.eclipse.jetty.server.Server;
 import org.eclipse.jetty.server.ServerConnector;
 import org.eclipse.jetty.server.handler.StatisticsHandler;
-import org.eclipse.jetty.util.thread.QueuedThreadPool;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
@@ -101,57 +99,57 @@ public final class AerieAppDriver {
         constraintAction,
         permissionsService
     );
-    // Configure the Jetty HTTP server.
-    // Default Javalin Jetty server has a QueuedThreadPool with maxThreads to 250
-    final var jettyServer = new Server(new QueuedThreadPool(250));
-
-    // Create an internal connector to speak within the docker network
-    final var hasuraConnector = new ServerConnector(jettyServer);
-    //set idle timeout to be equal to the idle timeout of hasura
-    hasuraConnector.setIdleTimeout(180000);
-    hasuraConnector.setPort(configuration.httpPort());
-    hasuraConnector.setName("hasura");
-    jettyServer.addConnector(hasuraConnector);
-
-    // Finish configuring Jetty Server
-    jettyServer.addBean(new LowResourceMonitor(jettyServer));
-    jettyServer.insertHandler(new StatisticsHandler());
 
     // Create two Javalin instances: a private one for Hasura to communicate with and a public one for the health check
-    final var merlinServer = Javalin.create();
-    final var healthCheckServer = Javalin.create();
+    final Javalin merlinServer;
+    final Javalin healthCheckServer;
 
     // Configure the Javalin instances
-    merlinServer.updateConfig(config -> {
-      config.showJavalinBanner = false;
-      if (configuration.enableJavalinDevLogging()) config.plugins.enableDevLogging();
-      config.plugins.register(merlinBindings);
-      config.jetty.server(() -> jettyServer);
+    healthCheckServer = Javalin.create(config -> {
+      config.bundledPlugins.enableCors(cors -> cors.addRule(CorsPluginConfig.CorsRule::anyHost));
+      config.router.ignoreTrailingSlashes = true;
+      config.router.caseInsensitiveRoutes = true;
+      config.startup.showJavalinBanner = false;
+
+      // Set up the health check routes
+      config.routes.get("", ctx -> ctx.status(200));
+      config.routes.get("health", ctx -> ctx.status(200));
     });
 
-    healthCheckServer.updateConfig(config -> {
-      config.plugins.enableCors(cors -> cors.add(CorsPluginConfig::anyHost));
-      config.routing.ignoreTrailingSlashes = true;
-      config.routing.caseInsensitiveRoutes = true;
-      config.showJavalinBanner = false;
-    });
+    merlinServer = Javalin.create(config -> {
+      config.concurrency.useVirtualThreads = true;
 
-    // Set up the health check routes
-    healthCheckServer.get("", ctx -> ctx.status(200));
-    healthCheckServer.get("health", ctx -> ctx.status(200));
+      config.startup.showJavalinBanner = false;
+      if (configuration.enableJavalinDevLogging()) config.bundledPlugins.enableDevLogging();
+      config.registerPlugin(merlinBindings);
 
-    // Tie the health checker into the merlin server health
-    merlinServer.events(listener -> {
-      listener.serverStarted(() -> healthCheckServer.start(8080));
-      listener.serverStopping(healthCheckServer::close);
+      // Configure the Jetty HTTP server.
+      config.jetty.modifyServer(server -> {
+        // Create an internal connector to speak within the docker network
+        final var hasuraConnector = new ServerConnector(server);
+        //set idle timeout to be equal to the idle timeout of hasura
+        hasuraConnector.setIdleTimeout(180000);
+        hasuraConnector.setPort(configuration.httpPort());
+        hasuraConnector.setName("hasura");
+
+        server.addConnector(hasuraConnector);
+
+        // Finish configuring Jetty Server
+        server.addBean(new LowResourceMonitor(server));
+        server.insertHandler(new StatisticsHandler());
+      });
+
+      // Tie the health checker into the merlin server health
+      config.events.serverStarted(() -> healthCheckServer.start(8080));
+      config.events.serverStopping(healthCheckServer::stop);
     });
 
     // Start the HTTP server. Port is unspecified to avoid overriding the Jetty configuration
     merlinServer.start();
 
     // Ensure both servers are shut down when the JVM exits
-    Runtime.getRuntime().addShutdownHook(new Thread(merlinServer::close));
-    Runtime.getRuntime().addShutdownHook(new Thread(healthCheckServer::close));
+    Runtime.getRuntime().addShutdownHook(new Thread(merlinServer::stop));
+    Runtime.getRuntime().addShutdownHook(new Thread(healthCheckServer::stop));
   }
 
   private record Stores (

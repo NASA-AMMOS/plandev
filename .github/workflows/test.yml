@@ -80,7 +80,8 @@ jobs:
           cache: npm
           cache-dependency-path: ./action-server/package-lock.json
       - name: Install Dependencies
-        run: npm ci
+        # ignore most NPM install scripts, only run those explicitly allowed in package.json
+        run: npm ci --ignore-scripts && npm rebuild --strict-allow-scripts
         working-directory: ./action-server
       - name: Run Action Server Unit Tests
         run: npm --silent run test

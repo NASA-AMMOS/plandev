@@ -50,7 +50,6 @@ public record NonExecutableModelTests(boolean jarModel) {
   @BeforeParameterizedClassInvocation
   static void modelSetup(boolean nonExecutableModel) throws IOException {
     try (final var gateway = new GatewayRequests(playwright)) {
-      final var fileId = gateway.uploadJarFile();
       if(nonExecutableModel) {
         // import a plan.json, then mark the plan as not readonly
         final var rqInfo = hasura.importPlan(gateway, "Non-Executable Editable Imported Plan");
@@ -59,6 +58,7 @@ public record NonExecutableModelTests(boolean jarModel) {
         hasura.setPlanReadOnly(planId, false);
       } else {
         // upload a model, create a plan, then mark the model as non-executable
+        final var fileId = gateway.getBanananationJarId();
         modelId = hasura.createMissionModel(fileId, "Non-Executable JAR Model", "Non-Executable Model Tests", "E2ETest");
         planId = hasura.createPlan(
             modelId,

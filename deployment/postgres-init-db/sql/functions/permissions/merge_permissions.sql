@@ -30,7 +30,7 @@ begin
   into _plan_id_supplying_changes;
 
   _user := (hasura_session ->> 'x-hasura-user-id');
-  _function_permission := permissions.get_function_permissions('get_non_conflicting_activities', hasura_session);
+  _function_permission := permissions.get_function_permissions(_function, hasura_session);
   call permissions.check_merge_permissions(_function, _function_permission, _plan_id_receiving_changes,
     _plan_id_supplying_changes, _user);
 end

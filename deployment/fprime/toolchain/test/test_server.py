@@ -136,6 +136,16 @@ class Sandbox(unittest.TestCase):
         ps = subprocess.run(['ps', '-o', 'stat=', '-u', '20002'], capture_output=True, text=True).stdout.split()
         self.assertTrue(all(state.startswith('Z') for state in ps), ps)
 
+    def test_output_cap_stops_the_process(self):
+        start = time.monotonic()
+        r = self.run_py('import sys\nwhile True: sys.stdout.write("x" * 4096)', max_output=100_000, timeout=30)
+        self.assertTrue(r.truncated)
+        self.assertEqual(len(r.stdout), 100_000)
+        self.assertLess(time.monotonic() - start, 10)
+        small = self.run_py('print("ok")', max_output=100_000)
+        self.assertFalse(small.truncated)
+        self.assertEqual(small.stdout, 'ok\n')
+
 
 class Capacity(unittest.TestCase):
     def tearDown(self):

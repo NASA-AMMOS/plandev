@@ -43,4 +43,26 @@ class WorkspaceSearchTest {
     assertEquals(WorkspaceSearch.MAX_MATCHES_PER_FILE, result.getJsonArray("matches").size());
     assertTrue(result.getBoolean("truncated"));
   }
+
+  @Test
+  void excludesManagedFilesBeforeTheCap(@TempDir Path root) throws Exception {
+    Files.createDirectories(root.resolve("rust/dictionary"));
+    // Generated files with more matches than the total cap, sorted before the ordinary source.
+    final int managed = WorkspaceSearch.MAX_MATCHES / WorkspaceSearch.MAX_MATCHES_PER_FILE + 1;
+    for (int i = 0; i < managed; i++) {
+      Files.writeString(root.resolve("rust/dictionary/d" + i + ".json"), "x\n".repeat(WorkspaceSearch.MAX_MATCHES_PER_FILE));
+      Files.writeString(root.resolve("rust/dictionary/.d" + i + ".json.meta.seqdev"), "{\"user\": {\"managedBy\": \"fprime-wasm\"}}");
+    }
+    Files.writeString(root.resolve("rust/seq.rs"), "x\n");
+
+    final var all = WorkspaceSearch.search(root, root, "x");
+    assertTrue(all.getBoolean("truncated"));
+    assertFalse(all.getJsonArray("matches").toString().contains("rust/seq.rs"));
+
+    final var ordinary = WorkspaceSearch.search(root, root, "x", true);
+    assertEquals(1, ordinary.getJsonArray("matches").size());
+    assertEquals("rust/seq.rs", ordinary.getJsonArray("matches").getJsonObject(0).getString("path"));
+    assertEquals(managed, ordinary.getInt("filesManaged"));
+    assertFalse(ordinary.getBoolean("truncated"));
+  }
 }

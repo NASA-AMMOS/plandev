@@ -26,6 +26,7 @@ reads from a user's directories are opened without following symlinks.
 import asyncio
 import base64
 import errno
+import fnmatch
 import hashlib
 import json
 import os
@@ -678,15 +679,31 @@ class Cancelled(Exception):
     pass
 
 
-def run_sandboxed(cmd, uid, home, cwd, env=None, connection=None, timeout=BUILD_TIMEOUT, merge=False):
+def run_sandboxed(cmd, uid, home, cwd, env=None, connection=None, timeout=BUILD_TIMEOUT, merge=False, max_output=None):
     """Run cmd as uid; killed (with everything it started) on timeout or when the caller hangs up.
-    `merge` interleaves stderr into stdout, in order (cargo's progress and the test output)."""
+    `merge` interleaves stderr into stdout, in order (cargo's progress and the test output).
+    `max_output`: characters kept per stream; at the cap the process is killed and the result's
+    `truncated` is True, so a huge output is never held in memory whole."""
     kwargs = spawn_kwargs(uid, home, cwd)
     kwargs['env'] = {**kwargs['env'], **(env or {})}
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT if merge else subprocess.PIPE,
                             text=True, **kwargs)
     out = {}
-    readers = [threading.Thread(target=lambda k=k: out.__setitem__(k, getattr(proc, k).read()), daemon=True)
+    truncated = threading.Event()
+
+    def read(key):
+        stream, chunks, size = getattr(proc, key), [], 0
+        while chunk := stream.read(65536):
+            if max_output is not None and size + len(chunk) > max_output:
+                chunks.append(chunk[:max_output - size])
+                truncated.set()
+                kill_group(proc)
+                break
+            chunks.append(chunk)
+            size += len(chunk)
+        out[key] = ''.join(chunks)
+
+    readers = [threading.Thread(target=read, args=(k,), daemon=True)
                for k in (('stdout',) if merge else ('stdout', 'stderr'))]
     for r in readers:
         r.start()
@@ -707,7 +724,9 @@ def run_sandboxed(cmd, uid, home, cwd, env=None, connection=None, timeout=BUILD_
         proc.stdout.close()
         if proc.stderr:
             proc.stderr.close()
-    return subprocess.CompletedProcess(cmd, proc.returncode, out.get('stdout', ''), out.get('stderr', ''))
+    result = subprocess.CompletedProcess(cmd, proc.returncode, out.get('stdout', ''), out.get('stderr', ''))
+    result.truncated = truncated.is_set()
+    return result
 
 
 def build_seq(work, target, uid, home, connection, timebase):
@@ -757,6 +776,14 @@ def build_rust(work, target, uid, home, connection):
                                 'severity': 'error' if d['level'] == 'error' else 'warning', 'message': d['message']})
         elif d['level'] == 'error':
             diagnostics.append({'file': target, 'line': 1, 'column': 1, 'severity': 'error', 'message': d['message']})
+    # Restriction-profile violations are reported with the message the project's profile defines for the rule.
+    profile_messages = set()
+    for profile in fnmatch.filter(os.listdir(work), 'profile_*.toml'):
+        text = read_file(work, profile).decode(errors='replace')  # not following symlinks, like every user file
+        profile_messages.update(re.findall(r'message\s*=\s*"((?:[^"\\]|\\.)*)"', text))
+    for d in diagnostics:
+        if d['message'] in profile_messages:
+            d['stage'] = 'profile'
     log = '\n'.join(rendered) + run.stderr
     if run.returncode != 0 and not any(d['severity'] == 'error' for d in diagnostics):
         diagnostics.append({'file': target, 'line': 1, 'column': 1, 'severity': 'error',
@@ -928,11 +955,13 @@ def inspect_module(work, body, credentials, uid, home, connection):
     result = {'path': path, 'revision': body.get('revision'), 'bytes': len(module),
               'sha256': hashlib.sha256(module).hexdigest(), 'toolchain': TOOLCHAIN}
     if body.get('mode') == 'wat':
-        run = run_sandboxed(['wasm-dis', '--all-features', 'module.wasm'], uid, home, work, connection=connection, timeout=60)
-        text = run.stdout
-        result.update(ok=run.returncode == 0, error=run.stderr[-2000:] if run.returncode else None,
-                      watBytes=len(text.encode()), watLines=text.count('\n'),
-                      wat=text.encode()[:MAX_WAT_BYTES].decode(errors='ignore'), watTruncated=len(text.encode()) > MAX_WAT_BYTES)
+        # Captured up to the cap, then wasm-dis is stopped: the text is never held beyond it.
+        run = run_sandboxed(['wasm-dis', '--all-features', 'module.wasm'], uid, home, work, connection=connection,
+                            timeout=60, max_output=MAX_WAT_BYTES)
+        text = run.stdout.encode()[:MAX_WAT_BYTES].decode(errors='ignore')
+        ok = run.returncode == 0 or run.truncated
+        result.update(ok=ok, error=None if ok else run.stderr[-2000:],
+                      watBytes=len(text.encode()), watLines=text.count('\n'), wat=text, watTruncated=run.truncated)
         return result
     cmd = ['fprime-wasm', 'verify', '--json', *(['--limits', 'sequencer.toml'] if 'sequencer.toml' in files else []), 'module.wasm']
     run = run_sandboxed(cmd, uid, home, work, connection=connection, timeout=120)

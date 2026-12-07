@@ -449,7 +449,9 @@ public class WorkspaceBindings implements Plugin {
           context.status(404).json(new FormattedError(AerieService.WORKSPACE_SERVER, "No such directory."));
           return;
         }
-        context.status(200).json(WorkspaceSearch.search(workspace.rootPath().normalize(), directory, search).toString());
+        final boolean excludeManaged = Boolean.parseBoolean(context.queryParam("excludeManaged"));
+        context.status(200).json(
+            WorkspaceSearch.search(workspace.rootPath().normalize(), directory, search, excludeManaged).toString());
         return;
       }
       final var fileTree = workspaceService.listFiles(workspace, directoryPath, depth, withMetadata);

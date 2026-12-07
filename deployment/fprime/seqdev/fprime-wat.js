@@ -27,8 +27,8 @@ export async function main(parameters, settings, actionsAPI) {
     report: [
       `## WebAssembly text: ${where}`,
       '',
-      `${result.bytes} bytes (sha256 \`${result.sha256.slice(0, 16)}…\`) → ${result.watLines} lines of text` +
-        (result.watTruncated ? `, **cut off after ${result.wat.length} characters** of ${result.watBytes} bytes` : '') +
+      `${result.bytes} bytes (sha256 \`${result.sha256.slice(0, 16)}…\`) → ${result.watTruncated ? 'WebAssembly text' : `${result.watLines} lines of text`}` +
+        (result.watTruncated ? `, **cut off after the first ${result.watLines} lines** (${result.watBytes} bytes; the limit is FPRIME_MAX_WAT_BYTES)` : '') +
         '. Read-only: binaryen `wasm-dis` output, nothing saved.',
       '',
       '~~~wat',

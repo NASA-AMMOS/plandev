@@ -46,7 +46,9 @@ export async function readParcelDictionary(actionsAPI) {
     throw new Error('The parcel dictionary was uploaded without its source file; re-upload it with "persist" enabled.');
   }
   const text = await actionsAPI.readDictionaryFile(row.dictionary_file_path);
-  return { info: { mission: row.mission, sha256: sha256(text), version: row.version }, row, text };
+  // id + updatedAt identify the upload: re-uploading a mission and version updates the row in place.
+  const updatedAt = row.updated_at ? new Date(row.updated_at).toISOString() : null;
+  return { info: { id: row.id, mission: row.mission, sha256: sha256(text), updatedAt, version: row.version }, row, text };
 }
 
 /** The dictionary path build.rs passes to `fprime_build::generate`, relative to the project. */

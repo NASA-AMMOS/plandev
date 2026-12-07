@@ -37,6 +37,37 @@ fprime-wasm build -- --bin startup >/tmp/build.log 2>&1 || { cat /tmp/build.log;
 fprime-wasm verify --no-build --json | grep -q '"passed": *true' || { fprime-wasm verify --no-build; exit 1; }
 ls -l "$CARGO_TARGET_DIR/wasm32v1-none/release/startup.wasm"
 
+echo "== both patches leave the .wasm byte-identical where the release builds at all"
+# The release cannot compile this deployment's API (ShellCommand), so compare on the same dictionary
+# without commands that have an argument named `command`.
+python3 - "$DICT" /tmp/dict-plain.json <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+d['commands'] = [c for c in d['commands'] if not any(a['name'] == 'command' for a in c.get('formalParams', []))]
+json.dump(d, open(sys.argv[2], 'w'))
+PY
+cat > /tmp/plain.rs <<'RS'
+#![no_std]
+#![no_main]
+use plain::*;
+#[fprime_main(restrict)]
+pub fn main() {
+    CdhCore.cmdDisp.CMD_NO_OP_STRING("plain");
+    MathProject.mathSender.DO_MATH(1.0, ADD, 2.0);
+}
+RS
+for variant in patched unpatched; do
+  (cd /tmp && rm -rf "plain-$variant" && fprime-wasm init "plain-$variant" --name plain --dictionary /tmp/dict-plain.json >/dev/null
+   cd "plain-$variant" && cp /opt/fprime/profiles/profile_*.toml . && cp /tmp/plain.rs src/bin/plain.rs
+   if [ $variant = unpatched ]; then
+     printf '\n[patch.crates-io]\nfprime_macros = { path = "/opt/fprime/vendor/fprime_macros-%s" }\n' "$FPRIME_WASM_VERSION" >> .cargo/config.toml
+   fi
+   CARGO_TARGET_DIR=/tmp/home/target-$variant fprime-wasm build -- --bin plain >/tmp/plain-$variant.log 2>&1) \
+    || { cat /tmp/plain-$variant.log; exit 1; }
+done
+cmp /tmp/home/target-unpatched/wasm32v1-none/release/plain.wasm /tmp/home/target-patched/wasm32v1-none/release/plain.wasm
+sha256sum /tmp/home/target-patched/wasm32v1-none/release/plain.wasm
+
 echo "== an existing module, outside its crate (\"F Prime verify\" / \"F Prime view WAT\", server.inspect_module)"
 mkdir -p /tmp/inspect && cp "$CARGO_TARGET_DIR/wasm32v1-none/release/startup.wasm" /tmp/inspect/module.wasm
 (cd /tmp/inspect && fprime-wasm verify --json module.wasm | grep -q '"passed": *true')

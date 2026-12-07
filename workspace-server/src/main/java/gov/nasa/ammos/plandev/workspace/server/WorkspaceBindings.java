@@ -27,8 +27,8 @@ import gov.nasa.ammos.plandev.workspace.server.types.RevisionNamingConvention;
 import gov.nasa.ammos.plandev.workspace.server.types.Workspace;
 import gov.nasa.ammos.plandev.workspace.server.versioning.WorkspaceGitService;
 import gov.nasa.ammos.plandev.workspace.server.versioning.WorkspaceVersioningService;
-import io.javalin.Javalin;
 import io.javalin.apibuilder.ApiBuilder;
+import io.javalin.config.JavalinState;
 import io.javalin.http.ContentType;
 import io.javalin.http.Context;
 import io.javalin.http.HandlerType;
@@ -66,7 +66,7 @@ import static gov.nasa.ammos.plandev.workspace.server.WorkspaceFormattedError.no
 import static io.javalin.apibuilder.ApiBuilder.before;
 import static io.javalin.apibuilder.ApiBuilder.path;
 
-public class WorkspaceBindings implements Plugin {
+public class WorkspaceBindings extends Plugin<Void> {
   private static final Logger logger = LoggerFactory.getLogger(WorkspaceBindings.class);
   private final JWTService jwtService;
   private final WorkspaceService workspaceService;
@@ -111,11 +111,11 @@ public class WorkspaceBindings implements Plugin {
   }
 
   @Override
-  public void apply(final Javalin javalin) {
+  public void onStart(final JavalinState javalin) {
     // Since none of these endpoints are Hasura Actions, ensure that Formatted Errors are not using the Hasura style
     FormattedError.FormattedErrorSerializer.USE_HASURA_FORMATTING = false;
 
-    javalin.routes(() -> {
+    javalin.routes.apiBuilder(() -> {
       before("/ws/*", ctx -> {
         // don't force auth on health check
         // skip auth for browser preflight (OPTIONS) requests
@@ -182,42 +182,42 @@ public class WorkspaceBindings implements Plugin {
     });
 
     // Default exception handlers for common endpoint exceptions
-    javalin.exception(NoSuchWorkspaceException.class,
+    javalin.routes.exception(NoSuchWorkspaceException.class,
                       (ex, ctx) -> ctx.status(404).json(new WorkspaceFormattedError(ex)));
-    javalin.exception(NoSuchFileException.class, (ex, ctx) -> ctx.status(404).json(new WorkspaceFormattedError(ex)));
-    javalin.exception(MalformedRequest.class, (ex, ctx) -> ctx.status(400).json(new WorkspaceFormattedError(ex)));
-    javalin.exception(FileLockedException.class, (ex, ctx) -> ctx.status(423).json(new WorkspaceFormattedError(ex)));
-    javalin.exception(IOException.class, (ex, ctx) -> {
+    javalin.routes.exception(NoSuchFileException.class, (ex, ctx) -> ctx.status(404).json(new WorkspaceFormattedError(ex)));
+    javalin.routes.exception(MalformedRequest.class, (ex, ctx) -> ctx.status(400).json(new WorkspaceFormattedError(ex)));
+    javalin.routes.exception(FileLockedException.class, (ex, ctx) -> ctx.status(423).json(new WorkspaceFormattedError(ex)));
+    javalin.routes.exception(IOException.class, (ex, ctx) -> {
       final var fe = new FormattedError(AerieService.WORKSPACE_SERVER, ex);
       logger.warn("IO Exception: {}", fe);
       ctx.status(500).json(fe);
     });
-    javalin.exception(SQLException.class, (ex, ctx) -> {
+    javalin.routes.exception(SQLException.class, (ex, ctx) -> {
       final var fe = new FormattedError(AerieService.WORKSPACE_SERVER, ex);
       logger.warn("SQL Exception: {}", fe);
       ctx.status(500).json(fe);
     });
-    javalin.exception(UnauthorizedResponse.class, (ex, ctx) -> {
+    javalin.routes.exception(UnauthorizedResponse.class, (ex, ctx) -> {
       final var message = ex.getMessage() != null ? ex.getMessage() : "Unauthorized";
       logger.warn("401 Unauthorized: {}", message);
       ctx.status(401).json(new FormattedError(AerieService.WORKSPACE_SERVER, ex));
     });
-    javalin.exception(NumberFormatException.class, (ex, ctx) ->
+    javalin.routes.exception(NumberFormatException.class, (ex, ctx) ->
         ctx.status(400).json(new FormattedError(AerieService.WORKSPACE_SERVER, ex)));
-    javalin.exception(
+    javalin.routes.exception(
         WorkspaceHistoryException.class, (ex, ctx) -> {
       final var fe = new FormattedError(AerieService.WORKSPACE_SERVER, ex.kind.errorType, ex);
       logger.error("Workspace history error: {}", fe);
       ctx.status(500).json(fe);
     });
-    javalin.exception(SecurityException.class, (ex, ctx) -> {
+    javalin.routes.exception(SecurityException.class, (ex, ctx) -> {
       final var fe = new FormattedError(AerieService.WORKSPACE_SERVER, ex);
       logger.warn("Security Exception: {}", fe);
       ctx.status(500).json(fe);
     });
-    javalin.exception(HttpResponseException.class, (ex, ctx) ->
+    javalin.routes.exception(HttpResponseException.class, (ex, ctx) ->
         ctx.status(ex.getStatus()).json(new FormattedError(AerieService.WORKSPACE_SERVER, "HTTP_RESPONSE_EXCEPTION", ex)));
-    javalin.exception(Exception.class, (ex, ctx) -> {
+    javalin.routes.exception(Exception.class, (ex, ctx) -> {
       // Catch-all for unexpected issues
       final var message = ex.getMessage() != null ? ex.getMessage() : "Unknown error.";
       final var fe = new FormattedError(AerieService.WORKSPACE_SERVER, "UNKNOWN_ERROR", message, ex);
@@ -511,7 +511,7 @@ public class WorkspaceBindings implements Plugin {
     // Validate the permitted query parameters on Put requests
     try {
       final var typeParam = context.queryParamAsClass("type", String.class)
-                                   .allowNullable()
+                                   .required()
                                    .check(Objects::nonNull, "'type' must be provided.")
                                    .get();
       type = ItemType.of(typeParam);

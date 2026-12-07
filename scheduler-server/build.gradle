@@ -28,8 +28,7 @@ dependencies {
   implementation project(':procedural:scheduling')
   implementation project(':type-utils')
 
-  implementation 'io.javalin:javalin:5.6.3'
-  implementation 'org.eclipse:yasson:3.0.3'
+  implementation 'io.javalin:javalin:7.3.0'
   implementation("com.fasterxml.jackson.core:jackson-databind:2.20.1")
 
 

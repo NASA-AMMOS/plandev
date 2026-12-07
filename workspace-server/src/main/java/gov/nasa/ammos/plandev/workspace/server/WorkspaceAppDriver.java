@@ -14,10 +14,8 @@ import gov.nasa.ammos.plandev.workspace.server.versioning.WorkspaceGitService;
 import io.javalin.Javalin;
 import io.javalin.config.SizeUnit;
 import org.eclipse.jetty.server.LowResourceMonitor;
-import org.eclipse.jetty.server.Server;
 import org.eclipse.jetty.server.ServerConnector;
 import org.eclipse.jetty.server.handler.StatisticsHandler;
-import org.eclipse.jetty.util.thread.QueuedThreadPool;
 import org.slf4j.LoggerFactory;
 
 import javax.json.Json;
@@ -43,26 +41,15 @@ public final class WorkspaceAppDriver {
         configuration.hasuraAdminSecret(),
         configuration.convention()
     );
-    // Configure an HTTP server.
-    // Default Javalin Jetty server has a QueuedThreadPool with maxThreads to 250
-    final var server = new Server(new QueuedThreadPool(250));
-    final var connector = new ServerConnector(server);
-    // Set idle timeout to be equal to the idle timeout of Hasura (for consistency with other services)
-    connector.setIdleTimeout(180000);
-    connector.setPort(configuration.httpPort());
-
-    // Finish configuring Jetty server
-    server.addBean(new LowResourceMonitor(server));
-    server.insertHandler(new StatisticsHandler());
-    server.addConnector(connector);
 
     // Create and Configure Javalin instance
     final var workspaceServer = Javalin.create(config -> {
+      config.concurrency.useVirtualThreads = true;
       // Have Javalin generate Entity Tags automatically for endpoints that respond with a simple JSON object (like listFiles)
       // We have to generate them manually for endpoints that respond with an InputStream (such as getFile) (not supported by Javalin)
       config.http.generateEtags = true;
-      config.showJavalinBanner = false;
-      if (configuration.enableJavalinDevLogging()) config.plugins.enableDevLogging();
+      config.startup.showJavalinBanner = false;
+      if (configuration.enableJavalinDevLogging()) config.bundledPlugins.enableDevLogging();
 
       // Configure multipart files
       config.jetty.multipartConfig.cacheDirectory(System.getProperty("java.io.tmpdir", "/tmp")); //where to write files that exceed the in memory limit
@@ -70,21 +57,34 @@ public final class WorkspaceAppDriver {
       config.jetty.multipartConfig.maxInMemoryFileSize(10, SizeUnit.MB); //the maximum file size to handle in memory
       config.jetty.multipartConfig.maxTotalRequestSize(1, SizeUnit.GB); //the maximum size of the entire multipart request
 
-      config.plugins.enableCors(cors -> cors.add(it -> {
+      config.bundledPlugins.enableCors(cors -> cors.addRule(it -> {
         it.anyHost();
         // Expose ETag so the browser client can read it cross-origin (not exposed by default).
         it.exposeHeader("ETag");
       }));
 
-      config.plugins.register(workspaceBindings);
-      config.jetty.server(() -> server);
+      // Register Server Bindings
+      config.registerPlugin(workspaceBindings);
+
+      // Update Jetty Server
+      config.jetty.modifyServer(server -> {
+        final var connector = new ServerConnector(server);
+        // Set idle timeout to be equal to the idle timeout of Hasura (for consistency with other services)
+        connector.setIdleTimeout(180000);
+        connector.setPort(configuration.httpPort());
+
+        // Finish configuring Jetty server
+        server.addBean(new LowResourceMonitor(server));
+        server.insertHandler(new StatisticsHandler());
+        server.addConnector(connector);
+      });
     });
 
     // Start the HTTP server.
     workspaceServer.start(configuration.httpPort());
 
     // Shutdown the server when the app exits
-    Runtime.getRuntime().addShutdownHook(new Thread(workspaceServer::close));
+    Runtime.getRuntime().addShutdownHook(new Thread(workspaceServer::stop));
   }
 
   private record Stores (JWTService jwt, WorkspaceService workspace, WorkspaceGitService history) {}

@@ -30,6 +30,9 @@ spec:
                 secretKeyRef:
                   name: dev-env
                   key: PLANDEV_PASSWORD
+            # Optional TLS to Postgres: append "&sslmode=verify-full&sslrootcert=/etc/plandev/certs/db-ca.pem" to
+            # PLANDEV_DATABASE_URL and "?sslmode=verify-full&sslrootcert=/etc/plandev/certs/db-ca.pem" to
+            # HASURA_GRAPHQL_METADATA_DATABASE_URL, and mount the CA read-only (see deployment/Environment.md#database-tls).
             - name: PLANDEV_DATABASE_URL
               value: "postgres://$(PLANDEV_USERNAME):$(PLANDEV_PASSWORD)@postgres:5432/plandev?options=-c%20search_path%3Dutil_functions%2Chasura%2Cpermissions%2Ctags%2Cmerlin%2Cscheduler%2Csequencing%2Cactions%2Cui%2Cpublic"
             - name: PLANDEV_MERLIN_URL

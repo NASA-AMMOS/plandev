@@ -23,6 +23,7 @@ import javax.json.JsonObject;
 import java.io.StringReader;
 import java.net.URI;
 import java.nio.file.Path;
+import java.util.Optional;
 
 public final class WorkspaceAppDriver {
   public static void main(final String[] args) {
@@ -98,6 +99,7 @@ public final class WorkspaceAppDriver {
       hikariConfig.addDataSourceProperty("portNumber", c.port());
       hikariConfig.addDataSourceProperty("databaseName", c.database());
       hikariConfig.addDataSourceProperty("applicationName", "Merlin Server");
+      c.sslDataSourceProperties().forEach(hikariConfig::addDataSourceProperty);
 
       hikariConfig.setUsername(c.user());
       hikariConfig.setPassword(c.password());
@@ -145,7 +147,9 @@ public final class WorkspaceAppDriver {
             getEnv("PLANDEV_DB_HOST", getEnv("AERIE_DB_HOST", "postgres")),
             Integer.parseInt(getEnv("PLANDEV_DB_PORT", getEnv("AERIE_DB_PORT", "5432"))),
             getEnv("SEQUENCING_DB_USER", ""),
-            getEnv("SEQUENCING_DB_PASSWORD", "")
+            getEnv("SEQUENCING_DB_PASSWORD", ""),
+            Optional.ofNullable(System.getenv("PLANDEV_DB_SSL_MODE")),
+            Optional.ofNullable(System.getenv("PLANDEV_DB_SSL_ROOT_CERT"))
         ),
         RevisionNamingConvention.parseConvention(getEnv("WORKSPACE_REVISION_NAMING_CONVENTION", "NUMERIC"))
     );

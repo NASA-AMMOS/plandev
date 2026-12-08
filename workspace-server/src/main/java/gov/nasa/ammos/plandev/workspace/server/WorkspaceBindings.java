@@ -35,6 +35,13 @@ import io.javalin.http.HandlerType;
 import io.javalin.http.HttpResponseException;
 import io.javalin.http.UnauthorizedResponse;
 import io.javalin.http.UploadedFile;
+import io.javalin.openapi.HttpMethod;
+import io.javalin.openapi.OpenApi;
+import io.javalin.openapi.OpenApiContent;
+import io.javalin.openapi.OpenApiContentProperty;
+import io.javalin.openapi.OpenApiParam;
+import io.javalin.openapi.OpenApiRequestBody;
+import io.javalin.openapi.OpenApiResponse;
 import io.javalin.plugin.Plugin;
 import io.javalin.validation.ValidationException;
 
@@ -286,6 +293,29 @@ public class WorkspaceBindings extends Plugin<Void> {
   // endregion
 
   // region Workspace Level Methods
+  @OpenApi(
+      path = "/ws/create",
+      methods = HttpMethod.POST,
+      summary = "Create a new workspace",
+      tags = {"Workspace Management"},
+      requestBody = @OpenApiRequestBody(
+          required = true,
+          content = @OpenApiContent(
+              properties = {
+                  @OpenApiContentProperty(
+                      name = "workspaceLocation",
+                      from = String.class
+                  )
+              })
+      ),
+      responses = {
+          @OpenApiResponse(
+              status = "200",
+              content = @OpenApiContent(from = Integer.class),
+              description = "The new workspace's database id."
+          )
+
+      })
   private void createWorkspace(Context context) {
     // Permissions check
     try {
@@ -1222,6 +1252,29 @@ public class WorkspaceBindings extends Plugin<Void> {
    * If there is an issue with the request or permissions, returns an appropriate 4XX status.
    * Else, returns a 207 Multi-Status with an individual response per-object
    */
+  @OpenApi(
+      summary = "Create multiple files and/or directories in a workspace.",
+      operationId = "bulkUpload",
+      path = "/ws/bulk/:workspaceId",
+      pathParams = {@OpenApiParam(name = "workspaceId", type = Integer.class, description = "The workspace's ID")},
+      methods = HttpMethod.PUT,
+      tags = {"Bulk Methods", "Upload"},
+      requestBody = @OpenApiRequestBody(
+          content = {
+              @OpenApiContent(
+                  mimeType = "application/json",
+                  type = "array",
+                  // TODO: annotate the BulkPutItem class so that it doesn't generate type docs for all the fields of ie the Path class
+                  from = BulkPutItem[].class
+                  )
+          },
+          required = true),
+      responses = {
+          @OpenApiResponse(status = "207", content = {/* TODO */}),
+          @OpenApiResponse(status = "400", content = @OpenApiContent(from = FormattedError.class)),
+          @OpenApiResponse(status = "409", content = @OpenApiContent(from = FormattedError.class))
+      }
+  )
   public void bulkUpload(Context context) {
     final var workspaceId = Integer.parseInt(context.pathParam("workspaceId"));
     final List<BulkPutItem> toUpload;

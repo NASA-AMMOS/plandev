@@ -13,6 +13,8 @@ import gov.nasa.ammos.plandev.workspace.server.types.RevisionNamingConvention;
 import gov.nasa.ammos.plandev.workspace.server.versioning.WorkspaceGitService;
 import io.javalin.Javalin;
 import io.javalin.config.SizeUnit;
+import io.javalin.openapi.plugin.OpenApiPlugin;
+import io.javalin.openapi.plugin.redoc.ReDocPlugin;
 import org.eclipse.jetty.server.LowResourceMonitor;
 import org.eclipse.jetty.server.ServerConnector;
 import org.eclipse.jetty.server.handler.StatisticsHandler;
@@ -62,6 +64,13 @@ public final class WorkspaceAppDriver {
         // Expose ETag so the browser client can read it cross-origin (not exposed by default).
         it.exposeHeader("ETag");
       }));
+
+      // Set up open api
+      config.registerPlugin(new OpenApiPlugin(
+          pluginConfig -> pluginConfig.withDefinitionConfiguration(
+              (version, definition) ->
+                  definition.info(info -> info.title("SeqDev Workspace Server")))));
+      config.registerPlugin(new ReDocPlugin());
 
       // Register Server Bindings
       config.registerPlugin(workspaceBindings);

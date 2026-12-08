@@ -26,7 +26,12 @@ dependencies {
   implementation project(':parsing-utilities')
   implementation project(':permissions')
 
+  // Javalin and related Javalin plugins
   implementation 'io.javalin:javalin:7.3.0'
+  implementation 'io.javalin.community.openapi:javalin-openapi-plugin:7.3.0'
+  annotationProcessor 'io.javalin.community.openapi:openapi-annotation-processor:7.3.0'
+  implementation 'io.javalin.community.openapi:javalin-redoc-plugin:7.3.0'
+
   implementation 'org.slf4j:slf4j-simple:2.0.7'
   implementation 'org.glassfish:javax.json:1.1.4'
   implementation 'com.auth0:java-jwt:4.5.0'

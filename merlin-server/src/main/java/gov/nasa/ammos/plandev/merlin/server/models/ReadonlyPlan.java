@@ -20,6 +20,7 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -158,10 +159,10 @@ public final class ReadonlyPlan implements Plan {
   @Override
   public ExternalEvents events(@NotNull final EventQuery query) {
     var events = environment.externalEventsByDerivationGroup();
-    List<ExternalEvent> result = events.values().stream().reduce(List.of(), (curr, acc) -> {
-      acc.addAll(curr);
-      return acc;
-    });
+    List<ExternalEvent> result = new ArrayList<>();
+    for (final var eventsOfGroup : events.values()) {
+      result.addAll(eventsOfGroup);
+    }
 
     // filter by dg
     if (query.getDerivationGroups() != null) {

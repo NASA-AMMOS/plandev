@@ -8,7 +8,7 @@ minutes. Each commit leaves the build and tests green.
 decisions or findings, and set "Next up". It is the hand-off between work sessions. This file is for the
 alpha branches only; remove it before anything merges to `develop`.
 
-**Next up:** Step 2, vendored dependencies.
+**Next up:** review Step 2 (uncommitted), then Step 3, the command-hygiene patch.
 
 ## Repositories and branches
 
@@ -36,9 +36,11 @@ sequence, and build a verified `.wasm`. There is no service, workspace sync or e
         `version_132` wasm-opt (D9)
   - [x] Image builds, and all tools start with `--network none` (arm64)
   - [ ] Native amd64 build validated
-- [ ] **2. Vendor the dependencies of an initialized project**
-  - [ ] A small manifest, a generated lockfile and the regeneration command
-  - [ ] `fprime-wasm init` and `cargo metadata --offline` succeed with `--network none`
+- [x] **2. Vendor the dependencies of an initialized project** (uncommitted)
+  - [x] A small manifest, a generated lockfile and the regeneration command (`vendor-manifest/`; 42
+        crates, +70 MB)
+  - [x] `fprime-wasm init` and `cargo metadata --offline` succeed with `--network none`, as uid 1000. The
+        same check fails on the Step 1 image.
 - [ ] **3. Command-hygiene patch** (`fprime_macros-0.1.10-command-hygiene.patch`, alone)
   - [ ] Show the unpatched error on MathDeployment: `E0618` in the generated `dictionary.rs`, the
         `command` argument

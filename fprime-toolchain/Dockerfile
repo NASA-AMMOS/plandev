@@ -29,3 +29,15 @@ RUN arch=$(uname -m) \
  && echo "$sha  /tmp/binaryen.tgz" | sha256sum -c - \
  && tar xzf /tmp/binaryen.tgz -C /opt && rm /tmp/binaryen.tgz \
  && ln -s "/opt/binaryen-${BINARYEN_VERSION}/bin/wasm-opt" /usr/local/bin/wasm-opt
+
+# Projects resolve and build offline from crates vendored here at image build time: the fprime_* crates an
+# `fprime-wasm init` project depends on, plus their dependencies, pinned by vendor-manifest/Cargo.lock and
+# read-only. Cargo reads /.cargo/config.toml from every project directory (/ is an ancestor of all of them),
+# so the source replacement and offline mode need no per-project setup.
+COPY vendor-manifest /opt/fprime/vendor-manifest
+RUN mkdir /.cargo \
+ && cd /opt/fprime/vendor-manifest \
+ && cargo vendor --locked --versioned-dirs /opt/fprime/vendor > /.cargo/config.toml \
+ && printf '\n[net]\noffline = true\n' >> /.cargo/config.toml \
+ && rm -rf /usr/local/cargo/registry /opt/fprime/vendor-manifest \
+ && chmod -R a+rX /opt/fprime /.cargo

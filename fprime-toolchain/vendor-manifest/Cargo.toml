@@ -1,0 +1,20 @@
+# The crates the toolchain image vendors so that `fprime-wasm init` projects resolve and build offline:
+# the fprime_* crates such a project depends on, at the image's fprime-wasm version. Cargo.lock pins
+# every transitive version. After changing a version here (and FPRIME_WASM_VERSION in the Dockerfile),
+# regenerate the lockfile with the image's cargo (needs network):
+#
+#   docker run --rm -v "$PWD/vendor-manifest:/m" -w /m plandev-fprime-toolchain cargo generate-lockfile
+[package]
+name = "fprime-toolchain-vendor"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+fprime_core = "=0.1.10"
+
+[build-dependencies]
+fprime_build = "=0.1.10"
+
+[dev-dependencies]
+fprime_test = "=0.1.10"

@@ -15,6 +15,8 @@ ARG BINARYEN_SHA256_AARCH64=c58562417836c5d0493d89bdefc434933bdc097db641b483df86
 
 # rust-src: rust-analyzer reads core/alloc sources from it. rustfmt: rust-analyzer formats with it.
 RUN rustup target add wasm32v1-none && rustup component add rust-analyzer rust-src rustfmt
+
+# install fprime-wasm and remove the cargo registry to reduce image size and prove that subsequent offline steps don't rely on it.
 RUN cargo install --locked fprime-wasm --version "${FPRIME_WASM_VERSION}" && rm -rf /usr/local/cargo/registry
 
 # fprime-wasm 0.1.x doesn't bundle wasm-opt: a project's .cargo/wasm-link runs the one on the PATH for

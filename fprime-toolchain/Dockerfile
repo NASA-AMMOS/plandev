@@ -41,3 +41,14 @@ RUN mkdir /.cargo \
  && printf '\n[net]\noffline = true\n' >> /.cargo/config.toml \
  && rm -rf /usr/local/cargo/registry /opt/fprime/vendor-manifest \
  && chmod -R a+rX /opt/fprime /.cargo
+
+# fprime_macros 0.1.10 (and 0.2.0-rc.6) calls `command(..)` unqualified in generated command functions, so a
+# dictionary command with an argument named `command` shadows it and fails with E0618. Every F Prime v4
+# deployment has one: Svc.FileManager.ShellCommand(command, logFileName). Projects build against a patched
+# copy of the vendored crate; the vendored original stays as it is. Drop this when upstream qualifies the call.
+COPY fprime_macros-*-command-hygiene.patch /opt/fprime/patches/
+RUN cp -r "/opt/fprime/vendor/fprime_macros-${FPRIME_WASM_VERSION}" /opt/fprime/fprime_macros \
+ && rm /opt/fprime/fprime_macros/.cargo-checksum.json \
+ && patch -d /opt/fprime/fprime_macros -p1 < "/opt/fprime/patches/fprime_macros-${FPRIME_WASM_VERSION}-command-hygiene.patch" \
+ && printf '\n[patch.crates-io]\nfprime_macros = { path = "/opt/fprime/fprime_macros" }\n' >> /.cargo/config.toml \
+ && chmod -R a+rX /opt/fprime

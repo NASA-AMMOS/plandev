@@ -8,7 +8,7 @@ minutes. Each commit leaves the build and tests green.
 decisions or findings, and set "Next up". It is the hand-off between work sessions. This file is for the
 alpha branches only; remove it before anything merges to `develop`.
 
-**Next up:** review Step 2 (uncommitted), then Step 3, the command-hygiene patch.
+**Next up:** review Step 3 (uncommitted), then Step 4, the host-stub patch.
 
 ## Repositories and branches
 
@@ -36,16 +36,17 @@ sequence, and build a verified `.wasm`. There is no service, workspace sync or e
         `version_132` wasm-opt (D9)
   - [x] Image builds, and all tools start with `--network none` (arm64)
   - [ ] Native amd64 build validated
-- [x] **2. Vendor the dependencies of an initialized project** (uncommitted)
+- [x] **2. Vendor the dependencies of an initialized project** (`2354ec04d`)
   - [x] A small manifest, a generated lockfile and the regeneration command (`vendor-manifest/`; 42
         crates, +70 MB)
   - [x] `fprime-wasm init` and `cargo metadata --offline` succeed with `--network none`, as uid 1000. The
         same check fails on the Step 1 image.
-- [ ] **3. Command-hygiene patch** (`fprime_macros-0.1.10-command-hygiene.patch`, alone)
-  - [ ] Show the unpatched error on MathDeployment: `E0618` in the generated `dictionary.rs`, the
+- [x] **3. Command-hygiene patch** (`fprime_macros-0.1.10-command-hygiene.patch`, alone; uncommitted)
+  - [x] Show the unpatched error on MathDeployment: `E0618` in the generated `dictionary.rs`, the
         `command` argument
-  - [ ] The patched build succeeds
-  - [ ] The wasm is byte-identical on a control input that both versions build
+  - [x] The patched build succeeds
+  - [x] The wasm is byte-identical on a control input that both versions build (MathDeployment without
+        `ShellCommand`, a throwaway copy)
 - [ ] **4. Host-stub patch** (`fprime_macros-0.1.10-host-stub.patch`, alone)
   - [ ] Two `src/bin/*.rs` with no `[[bin]]` entries
   - [ ] A host build that failed before now passes
@@ -180,6 +181,11 @@ sequence, and build a verified `.wasm`. There is no service, workspace sync or e
 - **F12. UI hook.** The editor already calls `adaptation.input.getEditorExtension(phoenixContext,
   resources)`. The generic additions are the file identity in the context, the lifecycle when files
   switch, and status.
+- **F13. Command-hygiene bug.** Generated command functions call `command(..)` unqualified
+  (`fprime_macros/src/command.rs:64`), so an argument named `command` shadows it: `E0618`. Unfixed through
+  0.2.0-rc.6. Upstream's only test dictionary is a curated Ref fixture without FileManager, so it never
+  triggers there. Not yet reported upstream. Renaming the argument in the dictionary also works (argument
+  names aren't on the wire, the wasm is identical), but we patch the crate instead.
 
 ## Design (for the Milestone 2 review)
 

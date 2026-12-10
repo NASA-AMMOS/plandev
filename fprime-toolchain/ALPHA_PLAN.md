@@ -8,7 +8,7 @@ minutes. Each commit leaves the build and tests green.
 decisions or findings, and set "Next up". It is the hand-off between work sessions. This file is for the
 alpha branches only; remove it before anything merges to `develop`.
 
-**Next up:** Step 6, the local init entry point over `fprime-wasm init`.
+**Next up:** Step 7, build and verify one selected sequence.
 
 ## Repositories and branches
 
@@ -55,21 +55,22 @@ sequence, and build a verified `.wasm`. There is no service, workspace sync or e
         supported without std") and pass with the patch. A host binary prints that it only runs on board and
         exits 1.
   - [x] The wasm is byte-identical (both sequences, Step 3 image vs. patched)
-- [x] **5. Upstream restriction profiles in the image** (`/opt/fprime/profiles/`)
+- [x] **5. Upstream restriction profiles in the image** (`/opt/fprime/profiles/`; `6893dc6a0`)
   - [x] Pinned to the fprime-wasm 0.1.10 release, with checksums verified. A wrong checksum fails the image
         build (the prototype's loop only failed on the last file).
   - [x] A valid restricted sequence builds
   - [x] A violating sequence fails for the expected reason ("loops are not allowed in restrict mode"); a
         missing profile fails with "no profile `nope`: expected …/profile_nope.toml"
   - [x] Profile errors come from rust-analyzer's own analysis; warnings only from `cargo check` (F16)
-- [ ] **6. Local init entry point over `fprime-wasm init`**
-  - [ ] Adds the profiles, removes the generated `[[bin]]`, and replaces the `todo!()` starter with one
-        that compiles
-  - [ ] Generates `Cargo.lock` offline (D4)
-  - [ ] Adds `"rust-analyzer.check.extraArgs": ["--keep-going"]` to `.vscode/settings.json` (F7)
-  - [ ] Doesn't produce `.gitignore`, which the workspace reserves (F3)
-  - [ ] A second run keeps existing files
-  - [ ] A second sequence needs no manifest edit
+- [x] **6. Local init entry point over `fprime-wasm init`** (`fprime-project-init`, Python, in the image)
+  - [x] Adds the profiles, removes the generated `[[bin]]`, and replaces the `todo!()` starter with one
+        that compiles (under `--profile restrict` too); `build`, `verify` and `test` pass
+  - [x] Generates `Cargo.lock` offline (D4); `cargo check` on the read-only project then passes
+  - [x] ~~Adds `--keep-going` to `.vscode/settings.json`~~: dropped. Only the VS Code extension reads
+        `.vscode/`; our rust-analyzer gets its settings from the LSP bridge (Milestone 3, F7)
+  - [x] Doesn't produce `.gitignore`, which the workspace reserves (F3)
+  - [x] A second run writes only missing files and leaves edited ones alone; a third writes nothing
+  - [x] A second sequence needs no manifest edit
 - [ ] **7. Build and verify one selected sequence**
   - [ ] Always builds with `--bin <name>` (F7)
   - [ ] Writes `out/<name>.wasm` only on success
@@ -106,7 +107,9 @@ sequence, and build a verified `.wasm`. There is no service, workspace sync or e
 - [ ] languages: the `fprime-rust` adaptation with `@codemirror/lang-rust` highlighting, exposed as
       `getFprimeRustAdaptation({ lspUrl })`
 - [ ] Service: LSP WebSocket endpoint (auth, one rust-analyzer per user and project, settings from the
-      project's `.vscode`)
+      project's `.vscode`). The bridge is rust-analyzer's client, so it sends the settings: always
+      `check.extraArgs = ["--keep-going"]` (F7), which the project's `.vscode` doesn't have. Check whether
+      rust-analyzer's own `rust-analyzer.toml` could carry it instead.
 - [ ] Service: project-copy refresh (event-driven plus a slow interval), access recheck, cleanup
 - [ ] languages: LSP client (`@codemirror/lsp-client`): completion, diagnostics, document sync, readiness
       status
@@ -289,6 +292,9 @@ Checked against 0.2.0-rc.7 source and release notes, not built.
   the code section), and the flight `.wasm` gets a CRC custom section (fprime-wasm#28). Anything that
   collects or hashes build outputs must expect both.
 - **CLI:** `symbolize` is renamed `backtrace`; new `transform` and `link` subcommands.
+- **`fprime-project-init` (Step 6):** drop the `[[bin]]` removal (it fails loudly if the entry is missing),
+  pass `--fprime-version`, and re-check the `todo!()` starter and `.gitignore` handling against 0.2's
+  templates.
 - **Restriction profiles (Step 5):** change the tag in `PROFILES_URL`. The three files at `v0.2.0-rc.7` are
   byte-identical to 0.1.10's, so the checksums stay.
 

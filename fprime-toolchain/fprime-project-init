@@ -1,0 +1,139 @@
+#!/usr/bin/env python3
+"""Initialize an F Prime sequence project: `fprime-wasm init`, adapted to this image.
+
+    fprime-project-init <dir> --dictionary <file.json> [--name <crate>] [--sequence startup] [--profile <name>]
+
+Upstream's project, then:
+  - no `[[bin]]` for the starter: with the host-stub patch Cargo discovers src/bin/*.rs itself, so a new
+    sequence is just a new file (fprime-wasm 0.2's init writes none either)
+  - the starter's `todo!()` becomes a comment, so it builds, under any profile (`todo!` is a macro)
+  - the restriction profiles from /opt/fprime/profiles; `--profile` names one on the starter
+  - a Cargo.lock, resolved offline from the vendored crates, so a read-only copy can be checked
+  - no .gitignore, which the PlanDev workspace reserves
+
+Only files <dir> doesn't already have are written, so a second run fills in what's missing and changes
+nothing else.
+"""
+import argparse
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import tomllib
+
+# Where the Dockerfile puts upstream's restriction profiles (profile_<name>.toml), checksum-verified.
+PROFILES = '/opt/fprime/profiles'
+
+
+def fail(message):
+    sys.exit(f'fprime-project-init: {message}')
+
+
+def replace_once(text, old, new, what):
+    """Replace `old`, which must occur exactly once. Every edit below matches upstream's generated text
+    exactly; if a new fprime-wasm generates something else, stop and say so rather than quietly leaving
+    the project unadapted."""
+    if text.count(old) != 1:
+        fail(f'unexpected `fprime-wasm init` output: {what} not found')
+    return text.replace(old, new)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
+    parser.add_argument('dir')
+    parser.add_argument('--dictionary', required=True)
+    parser.add_argument('--name', help="crate name; defaults to the existing project's, else the directory's")
+    parser.add_argument('--sequence', default='startup')
+    parser.add_argument('--profile')
+    args = parser.parse_args()
+
+    dest = os.path.abspath(args.dir)
+
+    # The crate name is baked into generated files (`use <name>::*` in src/bin and tests), so on a re-run
+    # the files filled in must agree with the existing project's name, not the directory's.
+    name = args.name
+    if not name and os.path.isfile(f'{dest}/Cargo.toml'):
+        with open(f'{dest}/Cargo.toml', 'rb') as f:
+            name = tomllib.load(f)['package']['name']
+    name = name or os.path.basename(dest)
+
+    # Check the profile up front: otherwise the project is written and the starter fails to build later.
+    if args.profile and not os.path.isfile(f'{PROFILES}/profile_{args.profile}.toml'):
+        fail(f'no profile `{args.profile}`; this image has: '
+             + ', '.join(sorted(p[len('profile_'):-len('.toml')] for p in os.listdir(PROFILES))))
+
+    # Build the complete project in a scratch directory first. `fprime-wasm init` refuses a directory
+    # that is already a crate, so this is also what lets a second run fill in missing files.
+    with tempfile.TemporaryDirectory() as tmp:
+        new = f'{tmp}/project'
+        # Offline: the image's /.cargo/config.toml points Cargo at the vendored crates. init copies the
+        # dictionary into dictionary/ and generates the starter sequence src/bin/<sequence>.rs.
+        subprocess.run(['fprime-wasm', 'init', new, '--name', name, '--sequence', args.sequence,
+                        '--dictionary', os.path.abspath(args.dictionary)],
+                       check=True, stdout=subprocess.DEVNULL)
+
+        # TODO: remove this [[bin]] logic after fprime-wasm 0.2 is released.
+        # Cargo.toml: drop the starter's `[[bin]]`. Upstream gates each sequence behind
+        # `required-features = ["wasm"]` so host builds (`cargo test`) skip it; the image's host-stub patch
+        # makes host builds of sequences work, so Cargo's own discovery of src/bin/*.rs is enough and a new
+        # sequence never needs a manifest edit.
+        with open(f'{new}/Cargo.toml') as f:
+            manifest = f.read()
+        manifest = replace_once(manifest, f'[[bin]]\nname = "{args.sequence}"\nrequired-features = ["wasm"]\n'
+                                'test = false\nbench = false\n\n', '', 'the starter\'s [[bin]]')
+        with open(f'{new}/Cargo.toml', 'w') as f:
+            f.write(manifest)
+
+        # The starter sequence: upstream's body ends in `todo!()`, which panics when run and, being a macro,
+        # is rejected by the restrict profile. A comment builds under every profile.
+        starter = f'{new}/src/bin/{args.sequence}.rs'
+        with open(starter) as f:
+            source = f.read()
+        source = replace_once(source, '    todo!()\n',
+                              '    // Commands, telemetry and parameters of the dictionary: start typing a '
+                              'component name.\n', 'todo!()')
+        if args.profile:
+            # `#[fprime_main(restrict)]` checks the body against profile_restrict.toml at compile time.
+            source = replace_once(source, '#[fprime_main]\n', f'#[fprime_main({args.profile})]\n',
+                                  '#[fprime_main]')
+        with open(starter, 'w') as f:
+            f.write(source)
+
+        # The PlanDev workspace reserves .gitignore (it manages its own); everything else upstream generates
+        # (.cargo/, .vscode/, README.md, build.rs, sequencer.toml, src/lib.rs, tests/) is kept as is.
+        os.remove(f'{new}/.gitignore')
+        # All profiles, not just the one asked for, so any sequence can name any of them later.
+        for profile in os.listdir(PROFILES):
+            shutil.copy(f'{PROFILES}/{profile}', new)
+
+        # Copy into the destination only what it doesn't have. Existing files are never overwritten: the
+        # user may have edited them, and a re-run is for filling gaps, not resetting the project.
+        # `lexists` so a dangling symlink counts as present too, and is not followed.
+        written = []
+        for root, _, files in os.walk(new):
+            for file in files:
+                rel = os.path.relpath(os.path.join(root, file), new)
+                target = os.path.join(dest, rel)
+                if not os.path.lexists(target):
+                    os.makedirs(os.path.dirname(target), exist_ok=True)
+                    shutil.copy(os.path.join(root, file), target)  # keeps .cargo/wasm-link executable
+                    written.append(rel)
+
+    # Cargo.lock: upstream generates none. Resolving here (offline, so from the vendored crates only) pins
+    # the project to exactly what the image has, and lets a read-only copy of the project be checked
+    # (without a lockfile, `cargo check` tries to write one and fails). Run in the destination, not the
+    # scratch project, so it matches the project's actual Cargo.toml, edited or not.
+    if not os.path.exists(f'{dest}/Cargo.lock'):
+        subprocess.run(['cargo', 'generate-lockfile', '--quiet'], cwd=dest, check=True)
+        written.append('Cargo.lock')
+
+    for rel in sorted(written):
+        print(f'  wrote {rel}')
+    if not written:
+        print('  nothing to do: the project has every file')
+
+
+if __name__ == '__main__':
+    main()

@@ -70,3 +70,6 @@ RUN mkdir -p /opt/fprime/profiles && cd /opt/fprime/profiles \
       curl -sSfLo "profile_${p%%:*}.toml" "${PROFILES_URL}/profile_${p%%:*}.toml" \
       && echo "${p#*:}  profile_${p%%:*}.toml" | sha256sum -c - || exit 1; done \
  && chmod -R a+rX /opt/fprime/profiles
+
+# `fprime-project-init`: `fprime-wasm init`, adapted to this image (see the script).
+COPY --chmod=755 fprime-project-init /usr/local/bin/

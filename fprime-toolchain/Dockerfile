@@ -46,9 +46,15 @@ RUN mkdir /.cargo \
 # dictionary command with an argument named `command` shadows it and fails with E0618. Every F Prime v4
 # deployment has one: Svc.FileManager.ShellCommand(command, logFileName). Projects build against a patched
 # copy of the vendored crate; the vendored original stays as it is. Drop this when upstream qualifies the call.
-COPY fprime_macros-*-command-hygiene.patch /opt/fprime/patches/
+#
+# host-stub: `cargo test` builds every bin for the host, and 0.1.10's #[fprime_main] only builds for wasm, so
+# `init` gates each sequence behind a `[[bin]] required-features = ["wasm"]` entry. Backported from 0.2's
+# #[fprime_main] (fprime-wasm#24), which gives a host build a stub entry point instead, so Cargo's own
+# discovery of src/bin/*.rs is enough. The .wasm is unchanged. Drop this on moving to 0.2.
+COPY fprime_macros-*.patch /opt/fprime/patches/
 RUN cp -r "/opt/fprime/vendor/fprime_macros-${FPRIME_WASM_VERSION}" /opt/fprime/fprime_macros \
  && rm /opt/fprime/fprime_macros/.cargo-checksum.json \
  && patch -d /opt/fprime/fprime_macros -p1 < "/opt/fprime/patches/fprime_macros-${FPRIME_WASM_VERSION}-command-hygiene.patch" \
+ && patch -d /opt/fprime/fprime_macros -p1 < "/opt/fprime/patches/fprime_macros-${FPRIME_WASM_VERSION}-host-stub.patch" \
  && printf '\n[patch.crates-io]\nfprime_macros = { path = "/opt/fprime/fprime_macros" }\n' >> /.cargo/config.toml \
  && chmod -R a+rX /opt/fprime

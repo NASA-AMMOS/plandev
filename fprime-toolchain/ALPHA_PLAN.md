@@ -8,7 +8,7 @@ minutes. Each commit leaves the build and tests green.
 decisions or findings, and set "Next up". It is the hand-off between work sessions. This file is for the
 alpha branches only; remove it before anything merges to `develop`.
 
-**Next up:** review Step 3 (uncommitted), then Step 4, the host-stub patch.
+**Next up:** Step 5, upstream restriction profiles in the image.
 
 ## Repositories and branches
 
@@ -41,16 +41,20 @@ sequence, and build a verified `.wasm`. There is no service, workspace sync or e
         crates, +70 MB)
   - [x] `fprime-wasm init` and `cargo metadata --offline` succeed with `--network none`, as uid 1000. The
         same check fails on the Step 1 image.
-- [x] **3. Command-hygiene patch** (`fprime_macros-0.1.10-command-hygiene.patch`, alone; uncommitted)
+- [x] **3. Command-hygiene patch** (`fprime_macros-0.1.10-command-hygiene.patch`, alone; `352cfa88b`)
   - [x] Show the unpatched error on MathDeployment: `E0618` in the generated `dictionary.rs`, the
         `command` argument
   - [x] The patched build succeeds
   - [x] The wasm is byte-identical on a control input that both versions build (MathDeployment without
         `ShellCommand`, a throwaway copy)
-- [ ] **4. Host-stub patch** (`fprime_macros-0.1.10-host-stub.patch`, alone)
-  - [ ] Two `src/bin/*.rs` with no `[[bin]]` entries
-  - [ ] A host build that failed before now passes
-  - [ ] The wasm is byte-identical
+- [x] **4. Host-stub patch** (`fprime_macros-0.1.10-host-stub.patch`, alone; a backport of 0.2's
+      `#[fprime_main]`, F2)
+  - [x] Two `src/bin/*.rs` with no `[[bin]]` entries
+  - [x] A host build that failed before now passes: `cargo build --bins`, `fprime-wasm test` and
+        `cargo check --bins --features wasm` all fail on the Step 3 image ("unwinding panics are not
+        supported without std") and pass with the patch. A host binary prints that it only runs on board and
+        exits 1.
+  - [x] The wasm is byte-identical (both sequences, Step 3 image vs. patched)
 - [ ] **5. Upstream restriction profiles in the image**
   - [ ] Pinned to the fprime-wasm 0.1.10 release, with checksums verified
   - [ ] A valid restricted sequence builds
@@ -133,6 +137,7 @@ sequence, and build a verified `.wasm`. There is no service, workspace sync or e
 | D8 | Parser changes only for a failing input | Adopted |
 | D9 | binaryen `version_132`, matching fprime-wasm 0.1.10's CI; drop the step when moving to fprime-wasm 0.2, which embeds 133 | Approved |
 | D10 | Milestone branches off `feat/fprime-rust-alpha` per repo; PRs into the alpha branch | Adopted |
+| D11 | Stay on fprime-wasm 0.1.10 with two `fprime_macros` patches; move to 0.2 soon after it is final, tracking what changes in "Moving to fprime-wasm 0.2" | Approved |
 
 ## Findings
 
@@ -142,7 +147,9 @@ sequence, and build a verified `.wasm`. There is no service, workspace sync or e
   (0.2.0-rc.2+, binaryen 133), which never uses the PATH. The `wasm-opt` crate is now at 0.133.0, so the
   prototype's "crate is binaryen 116" reason is outdated.
 - **F2. fprime-wasm 0.2** (rc only; 0.1.10 is the latest stable) removes the `wasm` feature gate
-  (fprime-wasm#24). That may make the host-stub patch unnecessary there. Unverified.
+  (fprime-wasm#24): `#[fprime_main]` emits a host entry stub, and `init` writes no `[[bin]]` or
+  `[features]` (asserted by its own tests in `src/scaffold/plan.rs`). Our host-stub patch is that macro
+  change, backported. Read from the 0.2.0-rc.7 source, not built.
 - **F3. What `fprime-wasm init` generates.**
   - Files: `.cargo/config.toml`, `.cargo/wasm-link` (the linker wrapper, which needs its executable bit),
     `.gitignore`, `.vscode/{extensions,settings}.json`, `Cargo.toml` (with a `[[bin]] startup` entry that
@@ -183,9 +190,17 @@ sequence, and build a verified `.wasm`. There is no service, workspace sync or e
   switch, and status.
 - **F13. Command-hygiene bug.** Generated command functions call `command(..)` unqualified
   (`fprime_macros/src/command.rs:64`), so an argument named `command` shadows it: `E0618`. Unfixed through
-  0.2.0-rc.6. Upstream's only test dictionary is a curated Ref fixture without FileManager, so it never
+  0.2.0-rc.7. Upstream's only test dictionary is a curated Ref fixture without FileManager, so it never
   triggers there. Not yet reported upstream. Renaming the argument in the dictionary also works (argument
   names aren't on the wire, the wasm is identical), but we patch the crate instead.
+- **F14. `true` is sent as `0x01` in 0.1.10** (fprime-wasm#27). F Prime expects `FW_SERIALIZE_TRUE_VALUE`
+  (`0xFF`) and refuses anything else with `FORMAT_ERROR`, so any command with a `true` bool argument is
+  rejected on board; `false` works. Fixed in 0.2.0-rc.7 (#29, touches `fprime_core` and
+  `fprime_dictionary`). Not backported: a known limitation of the alpha until we move to 0.2.
+- **F15. Stock 0.1.10 projects fail rust-analyzer's host check.** `init` sets
+  `rust-analyzer.cargo.features = ["wasm"]` with no target, so the `[[bin]]` gate is open on the host and
+  `cargo check --bins --features wasm` fails on every sequence. The host-stub patch fixes this too. Whether
+  rust-analyzer's own flycheck runs exactly that command is for Step 7 to confirm.
 
 ## Design (for the Milestone 2 review)
 
@@ -244,12 +259,37 @@ sequence, and build a verified `.wasm`. There is no service, workspace sync or e
   same way VS Code behaves when a file changes on disk. Your own save goes through the existing edit
   protection.
 
+## Moving to fprime-wasm 0.2
+
+We stay on 0.1.10 until 0.2.0 is final (seven rcs from 2026-11-20 to 2026-12-09, several changing the build
+output), but expect to move soon. Keep this list current: add anything a step builds that 0.2 changes.
+Checked against 0.2.0-rc.7 source and release notes, not built.
+
+- **Drop:** the host-stub patch (F2), the binaryen step (D9; 0.2 bundles `fprime-wasm-opt` 133), and any
+  `[[bin]]` removal in the init entry point (Step 6; 0.2's `init` writes none).
+- **Keep:** the command-hygiene patch (F13), unless upstream fixes it first.
+- **Gained:** the bool fix (F14).
+- **Re-vendor:** new `vendor-manifest` lock at `=0.2.x`; adds `spacewasm_tools` (0.8, an rc as of
+  rc.7), `wasmparser` and the per-platform `fprime-wasm-opt-*` crates. Re-run the Step 2 and 3 checks.
+- **Target F Prime version:** `init --fprime-version <X>` picks the on-board interpreter (4.4.x →
+  spacewasm 0.7.1, 4.5.0+ → 0.8.0) and is stored as `[env] FPRIME_VERSION` in `.cargo/config.toml`. The
+  default is the newest it knows (4.5.0), which is unreleased as of 2026-12-10 (latest F Prime is 4.4.2), so
+  we must pass it explicitly, from the deployment or the dictionary's `frameworkVersion`.
+- **Generated project:** no `.cargo/wasm-link` (Cargo's linker is `fprime-wasm` itself, so no executable bit
+  to preserve, F3); no `[features] wasm`, so the `.vscode` `rust-analyzer.cargo.features` setting likely
+  goes too; F3's file list needs redoing.
+- **Build output:** release links write a `<seq>.sym` beside each `.wasm` (debug info, keyed by a hash of
+  the code section), and the flight `.wasm` gets a CRC custom section (fprime-wasm#28). Anything that
+  collects or hashes build outputs must expect both.
+- **CLI:** `symbolize` is renamed `backtrace`; new `transform` and `link` subcommands.
+- **Restriction profiles (Step 5):** re-pin to the 0.2 release and re-check.
+
 ## To revisit
 
 - [ ] Copy performance and security: ETag-conditional fetches, reusing a copy across builds, a workspace
       snapshot endpoint (one atomic request), Git-based fetch (D2)
 - [ ] Deeper isolation walkthrough (D1), after the alpha
 - [ ] Widen `writeFile` in `plandev-actions` and drop the cast (D5)
-- [ ] fprime-wasm 0.2: drop the binaryen step (D9) and re-check the host-stub patch (F2)
+- [ ] Move to fprime-wasm 0.2 (see "Moving to fprime-wasm 0.2")
 - [ ] Parser selection: an env var vs. auto-detecting F Prime and AMPCS (decide at deployment)
 - [ ] Pin the base image by digest instead of tag?

@@ -408,8 +408,8 @@ public enum GQL {
       }
     }"""),
   EXPAND_ALL_SEQ_TEMPLATES("""
-    mutation expandSeqTemplates($simulationDatasetId: Int!, $modelId: Int!, $seqIds: [String!]!,  $force: Boolean) {
-      expandAllTemplates(simulationDatasetId: $simulationDatasetId, modelId: $modelId, seqIds: $seqIds, force: $force) {
+    mutation expandSeqTemplates($simulationDatasetId: Int!, $seqIds: [String!]!,  $force: Boolean) {
+      expandAllTemplates(simulationDatasetId: $simulationDatasetId, seqIds: $seqIds, force: $force) {
         expandedSequencesBySeqId
         success
       }

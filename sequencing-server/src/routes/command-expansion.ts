@@ -167,7 +167,6 @@ commandExpansionRouter.post('/expand-all-sequence-templates', async (req, res, n
   /**
    * ARGUMENTS
    * {
-   *    modelId: Int!,
    *    simulationDatasetId: Int!,
    *    seqIds: [Int!]!,
    *    force: Boolean
@@ -179,7 +178,6 @@ commandExpansionRouter.post('/expand-all-sequence-templates', async (req, res, n
   //  0. Extract stuff from request
   // needed to uniquely identify sequence templates, along with activity type
   const force = req.body.input.force !== undefined ? (req.body.input.force as boolean) : false;
-  const modelId = req.body.input.modelId as number;
   const simulationDatasetId = req.body.input.simulationDatasetId as number;
   const seqIds = (req.body.input.seqIds as number[]).filter((val, index, arr) => arr.indexOf(val) == index); // remove duplicates, if they're even possible
 
@@ -192,6 +190,7 @@ commandExpansionRouter.post('/expand-all-sequence-templates', async (req, res, n
   //    We may not run command expansion against an incomplete (including pending/canceled) or failed simulation
   const { simulation_dataset  } = await graphqlClient.request<{
     simulation_dataset: {
+      model_id: number,
       status: string,
       canceled: boolean,
       simulation_specification: {
@@ -203,6 +202,7 @@ commandExpansionRouter.post('/expand-all-sequence-templates', async (req, res, n
       gql`
       query GetSimulationStatus($id: Int!) {
         simulation_dataset: simulation_dataset_by_pk(id: $id) {
+          model_id
           status
           canceled
           simulation_specification: simulation {
@@ -452,7 +452,7 @@ commandExpansionRouter.post('/expand-all-sequence-templates', async (req, res, n
 
   //  2. Load simulated activities and templates
   const [sequenceTemplates, filteredSimulatedActivitiesBySeqId] = await Promise.all([
-    context.sequenceTemplateDataLoader.load({ modelId }),
+    context.sequenceTemplateDataLoader.load({ modelId: simulation_dataset.model_id }),
     context.simulatedActivityInstanceBySeqIdBatchLoader.loadMany(seqIds.map(seqId => {
       return { simulationDatasetId, seqId }
     }))
@@ -464,10 +464,10 @@ commandExpansionRouter.post('/expand-all-sequence-templates', async (req, res, n
   //        and here may be subject to change.
   if (sequenceTemplates.length === 0) {
     throw new ErrorWithStatusCode(
-        `No sequence templates found for modelId=(${modelId}).`,
+        `No sequence templates found for modelId=(${simulation_dataset.model_id}).`,
         404,
         ErrorType.EXPANSION_RUN_FAILURE,
-        { modelId: modelId }
+        { modelId: simulation_dataset.model_id }
     );
   }
 
@@ -484,7 +484,7 @@ commandExpansionRouter.post('/expand-all-sequence-templates', async (req, res, n
 
   if (languages.length > 1) {
     throw new ErrorWithStatusCode(
-        `Sequence templates found for modelId=(${modelId}) using different languages (${languages}).`,
+        `Sequence templates found for modelId=(${simulation_dataset.model_id}) using different languages (${languages}).`,
         400,
         ErrorType.EXPANSION_RUN_FAILURE,
         { languages: languages }

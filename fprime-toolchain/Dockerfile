@@ -58,3 +58,15 @@ RUN cp -r "/opt/fprime/vendor/fprime_macros-${FPRIME_WASM_VERSION}" /opt/fprime/
  && patch -d /opt/fprime/fprime_macros -p1 < "/opt/fprime/patches/fprime_macros-${FPRIME_WASM_VERSION}-host-stub.patch" \
  && printf '\n[patch.crates-io]\nfprime_macros = { path = "/opt/fprime/fprime_macros" }\n' >> /.cargo/config.toml \
  && chmod -R a+rX /opt/fprime
+
+# Restriction profiles: `#[fprime_main(<name>)]` reads profile_<name>.toml from the project root. fprime-wasm
+# ships them in its example crate, not in the published crates, and `init` doesn't generate them, so they are
+# fetched here, pinned by checksum, for new projects to copy.
+ARG PROFILES_URL=https://raw.githubusercontent.com/fprime-community/fprime-wasm/v${FPRIME_WASM_VERSION}/crates/example
+RUN mkdir -p /opt/fprime/profiles && cd /opt/fprime/profiles \
+ && for p in restrict:9cb7d1668953648124421e72e48089fa052c01a58597cfdc5556a293d03c1771 \
+             recommended:ad6b481f21710ff4d306b4b0957961f8d0a0c469899e0de0d848fca616565d2b \
+             reference:0d6c039719646d19013bb96d255d9175ac29a2cbd7f95601001f54fe70a5cac6; do \
+      curl -sSfLo "profile_${p%%:*}.toml" "${PROFILES_URL}/profile_${p%%:*}.toml" \
+      && echo "${p#*:}  profile_${p%%:*}.toml" | sha256sum -c - || exit 1; done \
+ && chmod -R a+rX /opt/fprime/profiles

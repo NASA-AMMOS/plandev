@@ -8,7 +8,7 @@ minutes. Each commit leaves the build and tests green.
 decisions or findings, and set "Next up". It is the hand-off between work sessions. This file is for the
 alpha branches only; remove it before anything merges to `develop`.
 
-**Next up:** Step 5, upstream restriction profiles in the image.
+**Next up:** Step 6, the local init entry point over `fprime-wasm init`.
 
 ## Repositories and branches
 
@@ -48,19 +48,20 @@ sequence, and build a verified `.wasm`. There is no service, workspace sync or e
   - [x] The wasm is byte-identical on a control input that both versions build (MathDeployment without
         `ShellCommand`, a throwaway copy)
 - [x] **4. Host-stub patch** (`fprime_macros-0.1.10-host-stub.patch`, alone; a backport of 0.2's
-      `#[fprime_main]`, F2)
+      `#[fprime_main]`, F2; `20719c01e`)
   - [x] Two `src/bin/*.rs` with no `[[bin]]` entries
   - [x] A host build that failed before now passes: `cargo build --bins`, `fprime-wasm test` and
         `cargo check --bins --features wasm` all fail on the Step 3 image ("unwinding panics are not
         supported without std") and pass with the patch. A host binary prints that it only runs on board and
         exits 1.
   - [x] The wasm is byte-identical (both sequences, Step 3 image vs. patched)
-- [ ] **5. Upstream restriction profiles in the image**
-  - [ ] Pinned to the fprime-wasm 0.1.10 release, with checksums verified
-  - [ ] A valid restricted sequence builds
-  - [ ] A violating sequence fails for the expected reason
-  - [ ] Find out whether profile errors come from rust-analyzer's own analysis or only from
-        `cargo check` (this matters for D3)
+- [x] **5. Upstream restriction profiles in the image** (`/opt/fprime/profiles/`)
+  - [x] Pinned to the fprime-wasm 0.1.10 release, with checksums verified. A wrong checksum fails the image
+        build (the prototype's loop only failed on the last file).
+  - [x] A valid restricted sequence builds
+  - [x] A violating sequence fails for the expected reason ("loops are not allowed in restrict mode"); a
+        missing profile fails with "no profile `nope`: expected …/profile_nope.toml"
+  - [x] Profile errors come from rust-analyzer's own analysis; warnings only from `cargo check` (F16)
 - [ ] **6. Local init entry point over `fprime-wasm init`**
   - [ ] Adds the profiles, removes the generated `[[bin]]`, and replaces the `todo!()` starter with one
         that compiles
@@ -201,6 +202,12 @@ sequence, and build a verified `.wasm`. There is no service, workspace sync or e
   `rust-analyzer.cargo.features = ["wasm"]` with no target, so the `[[bin]]` gate is open on the host and
   `cargo check --bins --features wasm` fails on every sequence. The host-stub patch fixes this too. Whether
   rust-analyzer's own flycheck runs exactly that command is for Step 7 to confirm.
+- **F16. Where profile findings show up.** Errors are a `compile_error!` from the macro expansion, and
+  `rust-analyzer diagnostics` (its native analysis, no `cargo check`) reports them as `macro-error` at the
+  offending node, reading the profile file from the project. Warnings are uses of a `#[deprecated]` const
+  (stable Rust's only way for a proc macro to warn), which rust-analyzer's own analysis doesn't report:
+  they come only from `cargo check`. So under D3, profile errors can show while typing, warnings only on
+  save. Not yet checked: whether rust-analyzer re-expands after a profile file changes.
 
 ## Design (for the Milestone 2 review)
 
@@ -282,7 +289,8 @@ Checked against 0.2.0-rc.7 source and release notes, not built.
   the code section), and the flight `.wasm` gets a CRC custom section (fprime-wasm#28). Anything that
   collects or hashes build outputs must expect both.
 - **CLI:** `symbolize` is renamed `backtrace`; new `transform` and `link` subcommands.
-- **Restriction profiles (Step 5):** re-pin to the 0.2 release and re-check.
+- **Restriction profiles (Step 5):** change the tag in `PROFILES_URL`. The three files at `v0.2.0-rc.7` are
+  byte-identical to 0.1.10's, so the checksums stay.
 
 ## To revisit
 

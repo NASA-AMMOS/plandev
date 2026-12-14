@@ -169,17 +169,21 @@ commandExpansionRouter.post('/expand-all-sequence-templates', async (req, res, n
    * {
    *    simulationDatasetId: Int!,
    *    seqIds: [Int!]!,
-   *    force: Boolean
+   *    force: Boolean,
+   *    reason: String
    * }
    */
-
   const context: Context = res.locals['context'];
 
-  //  0. Extract stuff from request
+  //  0. Extract inputs from request
   // needed to uniquely identify sequence templates, along with activity type
-  const force = req.body.input.force !== undefined ? (req.body.input.force as boolean) : false;
-  const simulationDatasetId = req.body.input.simulationDatasetId as number;
-  const seqIds = (req.body.input.seqIds as number[]).filter((val, index, arr) => arr.indexOf(val) == index); // remove duplicates, if they're even possible
+  const inputs: TemplateExpansionInputs = {
+    seqIds: (req.body.input.seqIds as string[]).filter((val, index, arr) => arr.indexOf(val) == index), // remove duplicates, if they're even possible
+    simulationDatasetId: req.body.input.simulationDatasetId as number,
+    requestedBy: getUsername(req.body.session_variables, req.headers.authorization),
+    requestReason: req.body.input.reason as string,
+    force: req.body.input.force !== undefined ? (req.body.input.force as boolean) : false
+  };
 
   const seqMetadata = {
     simulationDatasetId

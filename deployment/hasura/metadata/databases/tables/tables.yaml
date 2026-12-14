@@ -183,6 +183,7 @@
 - "!include sequencing/workspace_collaborators.yaml"
 - "!include sequencing/sequence_filter.yaml"
 - "!include sequencing/sequence_template.yaml"
+- "!include sequencing/template_expansion_request.yaml"
 - "!include sequencing/expanded_templates.yaml"
 
 ############

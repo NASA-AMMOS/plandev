@@ -1,0 +1,40 @@
+table:
+  name: template_expansion_request
+  schema: sequencing
+configuration:
+  custom_name: "template_expansion_request"
+object_relationships:
+  - name: simulation_dataset
+    using:
+      foreign_key_constraint_on: simulation_dataset_id
+  - name: constraint_request_checked
+    using:
+      foreign_key_constraint_on: constraint_request_id
+array_relationships:
+  - name: results
+    using:
+      foreign_key_constraint_on:
+        column: request_id
+        table:
+          name: expanded_templates
+          schema: sequencing
+select_permissions:
+  - role: aerie_admin
+    permission:
+      columns: '*'
+      filter: {}
+      allow_aggregations: true
+  - role: user
+    permission:
+      columns: '*'
+      filter: {}
+      allow_aggregations: true
+  - role: viewer
+    permission:
+      columns: '*'
+      filter: {}
+      allow_aggregations: true
+delete_permissions:
+  - role: aerie_admin
+    permission:
+      filter: {}

@@ -332,8 +332,7 @@ sequence, and build a verified `.wasm`. There is no service, workspace sync or e
     untracked drift as external, moves it to `.seqdev/recovery` and restores HEAD on the next mutation:
     noisy, not silent.)
   - The service maps `EROFS` and the `--locked` errors to a plain message; neither is a service fault.
-- **Concurrent edits.** Another user's save reaches your rust-analyzer as a file change, including files
-  you have open. Your own save goes through the existing edit protection.
+- **Concurrent edits.** Another user's save reaches your rust-analyzer as a file change. Your own save goes through the existing edit protection.
 - **Single replica.** The workspace server's lock is in-process and assumes one replica; so does the
   build mutex here. Fine for the alpha.
 

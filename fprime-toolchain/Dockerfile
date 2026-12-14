@@ -71,5 +71,6 @@ RUN mkdir -p /opt/fprime/profiles && cd /opt/fprime/profiles \
       && echo "${p#*:}  profile_${p%%:*}.toml" | sha256sum -c - || exit 1; done \
  && chmod -R a+rX /opt/fprime/profiles
 
-# `fprime-project-init`: `fprime-wasm init`, adapted to this image (see the script).
-COPY --chmod=755 fprime-project-init /usr/local/bin/
+# `fprime-project-init`: `fprime-wasm init`, adapted to this image. `fprime-project-build`: build and verify
+# one sequence, keeping the last good .wasm. See the scripts.
+COPY --chmod=755 fprime-project-init fprime-project-build /usr/local/bin/

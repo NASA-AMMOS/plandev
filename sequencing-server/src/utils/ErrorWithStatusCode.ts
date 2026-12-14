@@ -10,17 +10,19 @@ export enum ErrorType {
   BAD_FILTER = 'BAD_SEQUENCING_FILTER'
 }
 
-export type FormattedError = {
+export type HasuraFormattedError = {
   message: string,
-  extensions: {
-    type: ErrorType,
-    message: string,
-    timestamp: Date,
-    service: "sequencing_server",
-    cause?: string,
-    trace?: string,
-    data?: any
-  }
+  extensions: FormattedError
+}
+
+export type FormattedError = {
+  type: ErrorType,
+  message: string,
+  timestamp: Date,
+  service: "sequencing_server",
+  cause?: string,
+  trace?: string,
+  data?: any
 }
 
 export class ErrorWithStatusCode extends Error {
@@ -43,8 +45,8 @@ export class ErrorWithStatusCode extends Error {
    * Format this object into the Hasura-styled FormattedError.
    * Relevant ticket going over said format: https://github.com/NASA-AMMOS/plandev/issues/1732
    */
-  format(): FormattedError {
-    const formattedError : FormattedError = {
+  format(): HasuraFormattedError {
+    const formattedError : HasuraFormattedError = {
       message: this.message,
       extensions: {
         type: this.type,

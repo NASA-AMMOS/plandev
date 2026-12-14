@@ -14,7 +14,7 @@ import {stolBuilder} from '../builders/stolBuilder.js';
 import {concatBuilder} from "../builders/concatBuilder.js";
 import {SequencingLanguage} from '../lib/mustache/enums/language.js';
 import {gql} from 'graphql-request';
-import {ErrorType, ErrorWithStatusCode, type FormattedError} from "../utils/ErrorWithStatusCode.js";
+import {ErrorType, ErrorWithStatusCode, type HasuraFormattedError} from "../utils/ErrorWithStatusCode.js";
 
 const logger = getLogger('app');
 
@@ -688,7 +688,7 @@ commandExpansionRouter.post('/expand-all-sequence-templates', async (req, res, n
 commandExpansionRouter.use(formatError);
 
 function formatError(err: Error | ErrorWithStatusCode, req: Request, res: Response, _next: any) {
-  let formattedError: FormattedError;
+  let formattedError: HasuraFormattedError;
   if(err instanceof ErrorWithStatusCode) {
     formattedError = err.format()
     res.status(err.statusCode)

@@ -1,0 +1,86 @@
+#!/usr/bin/env python3
+"""Build and verify one sequence of an F Prime sequence project.
+
+    fprime-project-build <project dir> <sequence> [--out <dir>]
+
+  1. `fprime-wasm build -- --bin <sequence>`: only this sequence, so a broken sibling doesn't block it
+  2. `fprime-wasm verify` on just that module: loads it on the on-board interpreter (spacewasm) and sizes
+     it against the project's sequencer.toml
+  3. on success of both, <out>/<sequence>.wasm (default <project>/out), replaced atomically
+
+On any failure <out>/<sequence>.wasm is left as it was: what is there always passed verification, even if
+it is older than the source. The exit status says which happened; cargo's and verify's output pass through.
+
+Don't run two at once with the same CARGO_TARGET_DIR: both builds write target/.../<sequence>.wasm, so one can
+publish the other's module. The caller serializes them (the service: a mutex per user and project).
+"""
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+
+def fail(message):
+    sys.exit(f'fprime-project-build: {message}')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
+    parser.add_argument('project')
+    parser.add_argument('sequence', help='the name of a src/bin/<sequence>.rs')
+    parser.add_argument('--out', help='where <sequence>.wasm goes; default <project>/out')
+    args = parser.parse_args()
+
+    project = os.path.abspath(args.project)
+    sequence = args.sequence
+    out = os.path.abspath(args.out or f'{project}/out')
+    artifact = f'{out}/{sequence}.wasm'
+
+    # Each src/bin/*.rs is a sequence (Cargo discovers them; there are no [[bin]] entries). Checking the
+    # file first gives a clearer message than Cargo's "no bin target named", and keeps a name with a `/`
+    # or `..` out of the paths below.
+    if '/' in sequence or not os.path.isfile(f'{project}/src/bin/{sequence}.rs'):
+        fail(f'no sequence `{sequence}`: expected {project}/src/bin/{sequence}.rs')
+
+    def kept():
+        return f'; the preexisting {artifact} has not been changed' if os.path.exists(artifact) else ''
+
+    # 1. Build. `--bin` because each sequence is its own crate: a plain build fails if any sequence in the
+    # project is broken. Release (no --debug): what flies, and what verify checks. Restriction profiles
+    # are enforced here, as compile errors from the macros.
+    # --locked: use Cargo.lock as it is. A missing or stale lock is an error rather than a write into the
+    # project, which may be a read-only mount.
+    if subprocess.run(['fprime-wasm', 'build', '--', '--bin', sequence, '--locked'], cwd=project).returncode != 0:
+        fail(f'build failed{kept()}')
+
+    # Where Cargo put it: ask Cargo rather than assume <project>/target, so CARGO_TARGET_DIR (set when the
+    # project is read-only, or per user) and any configured target-dir are followed.
+    metadata = subprocess.run(['cargo', 'metadata', '--format-version', '1', '--no-deps'], cwd=project,
+                              check=True, capture_output=True, text=True)
+    built = f'{json.loads(metadata.stdout)["target_directory"]}/wasm32v1-none/release/{sequence}.wasm'
+
+    # 2. Verify a private copy, then publish that same copy: the bytes written are exactly the bytes that
+    # passed, even if another build replaces the target dir's file meanwhile. The copy sits under <out> so
+    # the final rename is atomic (same filesystem) and a reader never sees a partial file, and in its own
+    # directory so it keeps the name <sequence>.wasm, which verify reports it by.
+    try:
+        os.makedirs(out, exist_ok=True)
+    except OSError as err:
+        fail(f'cannot write to {out} ({err.strerror}): pass --out <dir>, e.g. when the project is read-only')
+    with tempfile.TemporaryDirectory(dir=out, prefix='.build-') as staging:
+        candidate = f'{staging}/{sequence}.wasm'
+        shutil.copyfile(built, candidate)
+        # Run from the project so verify measures against its sequencer.toml.
+        if subprocess.run(['fprime-wasm', 'verify', candidate], cwd=project).returncode != 0:
+            fail(f'verify failed{kept()}')
+        # 3. Publish.
+        os.replace(candidate, artifact)
+
+    print(f'wrote {artifact} ({os.path.getsize(artifact)} bytes)')
+
+
+if __name__ == '__main__':
+    main()

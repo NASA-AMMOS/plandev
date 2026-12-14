@@ -1,0 +1,36 @@
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -131,12 +131,32 @@
+     quote! {
+         #error
+ 
++        #[cfg(target_family = "wasm")]
+         #[panic_handler]
+         fn __panic_handler(info: &core::panic::PanicInfo) -> ! {
+             fprime_core::panic_handler(info);
+         }
+ 
+-        #[unsafe(no_mangle)]
++        // A stub shim for "allowing" compilation against a host target
++        #[cfg(not(target_family = "wasm"))]
++        mod __fprime_host_entry {
++            extern crate std;
++
++            #[unsafe(no_mangle)]
++            extern "C" fn main(_argc: i32, _argv: *const *const u8) -> i32 {
++                if cfg!(test) {
++                    return 0;
++                }
++                std::eprintln!(
++                    "this is a host build of a sequence, which only runs on the on-board \
++                     interpreter: build it with `fprime-wasm build` and load the `.wasm`"
++                );
++                1
++            }
++        }
++
++        #[cfg_attr(target_family = "wasm", unsafe(no_mangle))]
++        #[cfg_attr(not(target_family = "wasm"), allow(dead_code))]
+         #entry
+     }
+     .into()

@@ -8,9 +8,9 @@ each reviewed in 10–30 minutes. Each commit leaves the build and tests green.
 decisions or findings, and set "Next up". It is the hand-off between work sessions. This file is for the
 alpha branches only; remove it before anything merges to `develop`.
 
-**Next up:** Step 2.3, the health-only Node service. The Milestone 2 design review is complete. First
-decide the M2 branch base: M1 is not yet merged into `feat/fprime-rust-alpha`, so either merge it first or
-stack `…-m2-…` on the M1 tip.
+**Next up:** Step 2.4, the service CI job. Record 2.3's commit hash in its checklist entry. The M2
+branch `feat/fprime-rust-alpha-m2-toolchain-service` is stacked on the M1 tip (`cbb046890` and earlier),
+so its PR waits for M1 to merge into `feat/fprime-rust-alpha`.
 
 ## Repositories and branches
 
@@ -20,7 +20,7 @@ repo only when that milestone touches the repo. Every push needs explicit approv
 
 | Repo | Baseline | Alpha branch | Milestone branches |
 |---|---|---|---|
-| plandev | `develop` `adede761f` | pushed | `…-m1-native-toolchain` (pushed, not yet merged) |
+| plandev | `develop` `adede761f` | pushed | `…-m1-native-toolchain` (pushed, not yet merged); `…-m2-toolchain-service` (local, stacked on M1) |
 | plandev-ui | `develop` `a77c8f22` | pushed | — |
 | plandev-sequence-languages | `main` `a364c0e` | pushed | — |
 | plandev-actions | `main` `32ee0b7` (1.4.0 API, F9) | planned (no worktree yet) | M2 conditional writes (planned) |
@@ -118,13 +118,19 @@ accepted the verified artifact. Compilation and verification alone are insuffici
 
 ### Service and request contracts
 
-- [ ] **2.3. Start a health-only service** (`service/`, 15–20 min)
-  - [ ] Add a Node 24 TypeScript package, lockfile and build/test scripts following `action-server`.
-        Separate server construction from listening. Validate the port and close on shutdown.
-  - [ ] Run `npm ci`, build and `node --test` with the chosen TypeScript loader. Test `GET /health`
-        on an ephemeral port and a 404. No mount, secrets or Rust needed for unit tests.
-  - Decide here: Node 24's built-in type stripping with `tsc --noEmit` (no loader, no build step,
-    erasable syntax only) or action-server's `tsx`. Recommended: built-in stripping.
+- [x] **2.3. Start a health-only service** (`service/`, 15–20 min; reviewed)
+  - [x] Add a Node 24 TypeScript package, lockfile and build/test scripts following `action-server`
+        (`.nvmrc` 24.18.0, `engines` 24.x, pinned `typescript`/`@types/node`). `src/server.ts` builds
+        the server, `src/main.ts` listens (`PORT`, default 27191, never published) and closes on
+        SIGINT/SIGTERM. Express 5 like `action-server` (its `express.json({ limit })` covers most of 2.6's
+        bounded reader); a JSON 404 replaces Express's HTML default.
+  - [x] `npm ci`, `npm run build` (`tsc`, type-check only) and `npm test` (`node --test`) pass. Tests
+        use `supertest` and cover `GET /health`, 404 for an unknown path, a wrong method and a subpath,
+        and `parsePort` (default, bounds, `0`, `65536`, `1e3`, `0x50`, whitespace). Manual: `npm start`
+        answers `/health` and exits 0 on SIGTERM; `PORT=abc` exits 1.
+  - Decided: Node 24's built-in type stripping, with `tsc` as a type-check only (`noEmit`,
+    `erasableSyntaxOnly`, so an `enum` fails the build). No loader, no build output; the image in 2.12
+    copies `src/` and runs `node src/main.ts`. Skipped ESLint/Prettier: add if the package grows.
 - [ ] **2.4. Run service checks in CI** (`.github/workflows/test.yml`, 10–15 min)
   - [ ] Add an independent job using the package's Node version and lockfile. Run clean install,
         build and tests. Keep the native image out of this fast job.

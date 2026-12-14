@@ -8,7 +8,7 @@ minutes. Each commit leaves the build and tests green.
 decisions or findings, and set "Next up". It is the hand-off between work sessions. This file is for the
 alpha branches only; remove it before anything merges to `develop`.
 
-**Next up:** Step 7, build and verify one selected sequence.
+**Next up:** Review the D2/D4 rework (read-only mount), then Milestone 1 review and PR into `feat/fprime-rust-alpha`, then the Milestone 2 review gate.
 
 ## Repositories and branches
 
@@ -62,7 +62,7 @@ sequence, and build a verified `.wasm`. There is no service, workspace sync or e
   - [x] A violating sequence fails for the expected reason ("loops are not allowed in restrict mode"); a
         missing profile fails with "no profile `nope`: expected …/profile_nope.toml"
   - [x] Profile errors come from rust-analyzer's own analysis; warnings only from `cargo check` (F16)
-- [x] **6. Local init entry point over `fprime-wasm init`** (`fprime-project-init`, Python, in the image)
+- [x] **6. Local init entry point over `fprime-wasm init`** (`fprime-project-init`, Python, in the image; `f115426cd`)
   - [x] Adds the profiles, removes the generated `[[bin]]`, and replaces the `todo!()` starter with one
         that compiles (under `--profile restrict` too); `build`, `verify` and `test` pass
   - [x] Generates `Cargo.lock` offline (D4); `cargo check` on the read-only project then passes
@@ -71,11 +71,14 @@ sequence, and build a verified `.wasm`. There is no service, workspace sync or e
   - [x] Doesn't produce `.gitignore`, which the workspace reserves (F3)
   - [x] A second run writes only missing files and leaves edited ones alone; a third writes nothing
   - [x] A second sequence needs no manifest edit
-- [ ] **7. Build and verify one selected sequence**
-  - [ ] Always builds with `--bin <name>` (F7)
-  - [ ] Writes `out/<name>.wasm` only on success
-  - [ ] Building two sequences shows that selection works
-  - [ ] Breaking one keeps its last good artifact
+- [x] **7. Build and verify one selected sequence** (`fprime-project-build`, Python, in the image)
+  - [x] Always builds with `--bin <name>` (F7): a broken sibling doesn't block it, where a plain build fails
+  - [x] Writes `out/<name>.wasm` only on success: `verify` checks a staged copy of exactly that module
+        against the project's `sequencer.toml`, then it is renamed into place (atomic)
+  - [x] Building two sequences shows that selection works; each is byte-identical to a plain `--bin` build
+  - [x] Breaking one keeps its last good artifact, for a compile error and for a verify failure (a module
+        over a tight `guest_memory`)
+  - [x] Works on a read-only project with `CARGO_TARGET_DIR` and `--out` elsewhere
 
 ## Milestone 2: architecture review, service and Actions
 
@@ -87,9 +90,12 @@ sequence, and build a verified `.wasm`. There is no service, workspace sync or e
       rlimits and changes uid
 - [ ] Process runner and per-user homes: kills the process group on timeout, abort or disconnect; caps
       output
-- [ ] Workspace client and auth: token and role, access check, Cargo project discovery, bounded fetch,
-      path validation
-- [ ] Shared read-only project copy (D4) and `POST /init`
+- [ ] Workspace mount and auth: the `workspace_file_store` volume read-only at `/ws`; a startup probe that
+      fails if it is writable; token and role access check; `workspaceId` → `disk_location`; Cargo project
+      discovery; path validation
+- [ ] Build snapshot per request from `git archive HEAD`, a target dir per (user, project), and an
+      in-process mutex per (user, project) around build and copy-out; `POST /init`
+      (scratch directory, files returned)
 - [ ] `POST /build`: dictionary-hash refusal, wasm and bounded log; tests for a valid build, a mismatch,
       a timeout, and no wasm on failure
 - [ ] Build diagnostics (cargo JSON to file, line and severity) and native `verify`
@@ -108,9 +114,10 @@ sequence, and build a verified `.wasm`. There is no service, workspace sync or e
       `getFprimeRustAdaptation({ lspUrl })`
 - [ ] Service: LSP WebSocket endpoint (auth, one rust-analyzer per user and project, settings from the
       project's `.vscode`). The bridge is rust-analyzer's client, so it sends the settings: always
-      `check.extraArgs = ["--keep-going"]` (F7), which the project's `.vscode` doesn't have. Check whether
+      `check.extraArgs = ["--keep-going", "--locked"]` and `cargo.extraArgs = ["--locked"]` (F7, D4), which the project's `.vscode` doesn't have. Check whether
       rust-analyzer's own `rust-analyzer.toml` could carry it instead.
-- [ ] Service: project-copy refresh (event-driven plus a slow interval), access recheck, cleanup
+- [ ] Service: rust-analyzer lifecycle over the mount: `files.watcher = "server"` (inotify), access
+      recheck, end sessions when the project or workspace disappears or moves
 - [ ] languages: LSP client (`@codemirror/lsp-client`): completion, diagnostics, document sync, readiness
       status
 - [ ] ui: pass `sequenceFile`; recreate and dispose extensions when the file switches; readiness
@@ -123,7 +130,7 @@ sequence, and build a verified `.wasm`. There is no service, workspace sync or e
 - [ ] Concurrent-user isolation, restart behavior, cleanup on cancel and disconnect
 - [ ] Regression check: SeqN and AMPCS authoring, existing Actions
 - [ ] Mission dictionary validation (no dictionary available yet; MathDeployment for now)
-- [ ] Re-measure rust-analyzer memory, check cost and copy cost with a large dictionary
+- [ ] Re-measure rust-analyzer memory, check cost and snapshot cost with a large dictionary
 - [ ] Native amd64 validation
 - [ ] PR boundaries, merge order, final report
 
@@ -132,9 +139,9 @@ sequence, and build a verified `.wasm`. There is no service, workspace sync or e
 | # | Decision | Status |
 |---|---|---|
 | D1 | Subprocess isolation design (below) | Approved provisionally. The deeper walkthrough is deferred until after the alpha. |
-| D2 | The toolchain reaches the workspace only through the authenticated workspace API with the user's token, never a mounted volume | Accepted. Copy performance and security to revisit. |
+| D2 | The toolchain reads the workspace store through a read-only mount of the `workspace_file_store` volume; it never writes to it. Writes (init files, build artifacts) go through Actions and the workspace API. Supersedes "API only, never a mounted volume" (2026-12-14). | Accepted. Access-control trade-offs accepted. |
 | D3 | `cargo check` diagnostics run on save, as in VS Code. Unsaved text is never written to disk in the toolchain. | Chosen |
-| D4 | One shared copy per (workspace, project), read-only to every user process; one rust-analyzer per user. Needs `Cargo.lock` in the workspace. | Approved |
+| D4 | rust-analyzer reads the project live from the mount; builds use a fresh per-request snapshot of the last commit and a shared target dir per (user, project). One rust-analyzer per user per project. Needs a current `Cargo.lock` in the workspace; every cargo run uses `--locked`. | Proposed (revised 2026-12-14 for D2; was approved for the copy design) |
 | D5 | Binary `.wasm` through `writeFile`: cast in the example now; widen the type in `plandev-actions` later | Approved |
 | D6 | action-server treats a returned `status: 'FAILED'` as a failed run | Approved |
 | D7 | Milestone 1 is the 7 local steps above | Adopted |
@@ -211,6 +218,25 @@ sequence, and build a verified `.wasm`. There is no service, workspace sync or e
   (stable Rust's only way for a proc macro to warn), which rust-analyzer's own analysis doesn't report:
   they come only from `cargo check`. So under D3, profile errors can show while typing, warnings only on
   save. Not yet checked: whether rust-analyzer re-expands after a profile file changes.
+- **F17. The workspace store on disk** (workspace-server source). Each workspace is
+  `WORKSPACE_STORE/<disk_location>`, a non-bare Git repo on `main` with `.git` inside; `disk_location` is in
+  `sequencing.workspace`. Alongside user files: `.seqdev/` (temp files, recovery; git-excluded) and
+  committed `.<name>.meta.seqdev` sidecars. Saves, uploads, revision restores and moves are temp + atomic
+  rename; copies are in-place `Files.copy`; directory moves are `renameTo`; rollback and recovery rewrite
+  many files. Every mutation commits under a per-workspace in-process lock; reads take no lock. The server
+  runs as root with the default umask, so files are 0644 and readable by sandbox uids. Symlinks can't be
+  created and are refused in paths, listings and the index.
+- **F18. Toolchain on a read-only mount** (`:ro` named volume, uid 1000, `--network none`):
+  - Pass: `cargo check`, `fprime-wasm build`/`test`/`verify`, `rust-analyzer diagnostics`, and
+    `fprime-project-build --out` elsewhere, all with `CARGO_TARGET_DIR` set. Root can't write either.
+  - Fail with `EROFS`: no `CARGO_TARGET_DIR` (cargo tries `<project>/target…`), and
+    `fprime-project-build` with the default `out/`.
+  - `Cargo.lock` missing or stale: plain cargo tries to write it and fails with `EROFS` or `Permission
+    denied`; with `--locked` it refuses cleanly ("cannot update the lock file … because --locked was
+    passed").
+  - `git -c safe.directory=… archive HEAD` works on the read-only repo and leaves out uncommitted changes.
+    Rebuilding from a fresh snapshot path took under 1 s (MathDeployment; re-measure with a large
+    dictionary).
 
 ## Design (for the Milestone 2 review)
 
@@ -218,8 +244,8 @@ sequence, and build a verified `.wasm`. There is no service, workspace sync or e
 
 - **Who writes where.** Inside user-writable directories, filesystem work runs as that user's uid. The
   service creates and `chown`s fresh directories, and removes trees only after that uid's processes are
-  killed. The shared copy (D4) is written only by a service-only uid, so no user process can plant
-  symlinks in it.
+  killed. The workspace mount is read-only at the kernel level (`EROFS`), so no process, root included, can
+  write to it, whatever its uid or capabilities.
 - **Spawning.** Node `spawn` with `{uid, gid, detached, env}`: supplementary groups are dropped, the
   environment is an allowlist, and no secrets are passed.
 - **`fprime-sandbox` launcher** (about 100 lines of Rust, `seccompiler`).
@@ -240,34 +266,76 @@ sequence, and build a verified `.wasm`. There is no service, workspace sync or e
   - Unix sockets are allowed.
   - Limits are per process and per container, not per user.
 
-### Workspace access and synchronization (D2–D4)
+### Workspace access over a read-only mount (D2–D4)
 
-- **Why no mounted volume.**
-  - Writes would bypass Git commits and locking.
-  - Reads would bypass permissions.
-  - A sandbox escape would expose every workspace.
-  - cargo writes into the project.
-  - It would couple the deployment to on-disk storage.
-- **One reader in the service.** It uses the caller's token and role. It finds the nearest `Cargo.toml`,
-  does a bounded fetch that excludes `target/` and `out/`, and validates paths. The Actions send only
-  `{workspaceId, path}`.
-- **Build.** A private temporary copy of the saved files, and a `target/` cache per user and project. The
-  build is refused if the project dictionary's sha256 differs from the parcel's. The response carries the
-  wasm, log and diagnostics; the Action writes the result.
-- **Init.** The service runs init and returns the files. The Action refuses a non-empty folder and writes
-  the files. The service never writes to the workspace.
+- **The mount.** `workspace_file_store` at `/ws`, `:ro`, in the toolchain container. A workspace is
+  `/ws/<disk_location>`, a normal Git repo with `.git` inside (F17). The service resolves `workspaceId` to
+  `disk_location` (workspace API or DB), checks the caller's access with their token and role, finds the
+  nearest `Cargo.toml`, and validates paths. The Actions send only `{workspaceId, path}`.
+- **What the workspace server does to the tree** (F17): content saves are temp file + atomic rename, one
+  file at a time; copies are written in place; a directory move is a rename; rollback and crash recovery
+  rewrite many files. Every mutation commits under a per-workspace lock, so when idle HEAD equals the
+  tree, but reads take no lock: a reader can see a half-applied multi-file mutation, and a file being
+  copied can be read partly written.
+- **Build: from a snapshot of HEAD, not the live tree.**
+  - `git archive HEAD` from the mount into a new temporary directory per request, then
+    `fprime-project-build <snapshot> <name> --out <scratch>`; the directory is deleted afterwards. A commit
+    is always a consistent state, a save in progress can't mix into the build, the artifact is tied to a
+    commit id, and files deleted since an earlier build can't linger (extracting over a reused directory
+    would leave them).
+  - The target dir (Cargo's cache: the compiled dependencies, the generated dictionary code, the project
+    library) is shared per (user, project). A fresh source path doesn't grow it or invalidate the
+    dependencies: a rebuild from a new snapshot took ~600 ms against 4.4–5.3 s cold (MathDeployment).
+  - Two builds of the same sequence write the same `target/…/<name>.wasm`, so an in-process mutex per
+    (user, project) covers the build and copying the `.wasm` out: a second click can't swap the module
+    under the first. Extraction runs outside it. No `flock` in `fprime-project-build`: the service is
+    the only caller, and a nested `flock` from the spawned script would deadlock against one the service
+    held.
+  - Git needs `-c safe.directory=<repo>` (the store is root-owned) and reads the repo without writing.
+  - The build is refused if the project dictionary's sha256 differs from the parcel's. The response carries
+    the wasm, log, diagnostics and commit id; the Action writes the result.
+  - Different users: separate uids, snapshots and target dirs. They share only CPU and memory.
+  - **Known alpha limitation: cross-project cache poisoning.** The target dir holds code later builds
+    trust: the build-script binary, the proc-macro `.so` files (also loaded by rust-analyzer's proc-macro
+    server), the generated dictionary code and the project rlib. It is writable by the user's uid, and so
+    by any `build.rs` or proc macro that uid runs, from any project the user builds or merely opens in
+    the editor (rust-analyzer runs them on open). A collaborator's `build.rs` in workspace A can therefore
+    rewrite that user's cache for project B, and the user's next build of B yields a modified `.wasm` that
+    still passes `verify`. Sharing within one project adds nothing (its writers can already edit its
+    sources); the exposure is across projects through one uid. Accepted for the alpha; fix before anything
+    flies (see "To revisit").
+- **Init.** In a scratch directory; the service returns the files, the Action refuses a non-empty folder
+  and writes them. The service never writes to the workspace.
 - **Sync Dictionary.** Done in the Action alone.
 - **LSP.**
-  - One rust-analyzer per user per project, running as that user's uid, over the shared read-only copy
-    (D4).
-  - Unsaved text reaches it through `didOpen`/`didChange` only (D3).
-  - The copy is refreshed on open, save, close and reconnect, plus about every 30 s while in use. Changed
-    files are fetched and atomically renamed into place, then announced with `didChangeWatchedFiles`.
-  - Each refresh re-checks access with that user's token, and a 401 or 403 ends the session.
-  - The copy is deleted after its last session ends.
-- **Concurrent edits.** Another user's save updates the shared copy, including files you have open, the
-  same way VS Code behaves when a file changes on disk. Your own save goes through the existing edit
-  protection.
+  - One rust-analyzer per user per project, as that user's uid, directly on the mounted project, with its
+    own target dir (separate from builds', so checks and builds don't queue on cargo's lock).
+  - Unsaved text reaches it through `didOpen`/`didChange` only (D3). Saves arrive as file changes on the
+    mount: `files.watcher = "server"` has rust-analyzer watch with inotify, which sees the workspace
+    server's renames on a shared local volume. Verify on Docker Desktop and on Linux.
+  - A check that runs during a multi-file mutation can see a mixed tree; the next change re-checks. As in
+    VS Code with files changing on disk.
+  - Access is re-checked with the user's token on reconnect and periodically; a 401 or 403 ends the
+    session. A deleted or moved project or workspace ends it too.
+- **Preventing writes to the mount, and what a stray one does.** The mount is `:ro`, so a write fails with
+  `EROFS` instead of landing in a workspace; nothing is corrupted, the command fails (F18). Each known way
+  to try is closed up front:
+  - `target/`: `CARGO_TARGET_DIR` is always set, in the spawn environment allowlist. It overrides any
+    `target-dir` a project's `.cargo/config.toml` sets.
+  - `Cargo.lock`: every cargo run passes `--locked` (build, and rust-analyzer's `check.extraArgs` and
+    `cargo.extraArgs`), so a missing or stale lock is a clear "lock file needs to be updated" error instead
+    of an attempted write. A stale lock is fixed in the workspace (regenerate through an Action).
+  - `out/`: the service always passes `--out` outside the mount.
+  - Init writes only in scratch.
+  - A startup probe writes to the mount and requires `EROFS`, so a deployment that mounts it read-write
+    fails fast instead of risking stray writes. (Were one to land anyway, the workspace server treats
+    untracked drift as external, moves it to `.seqdev/recovery` and restores HEAD on the next mutation:
+    noisy, not silent.)
+  - The service maps `EROFS` and the `--locked` errors to a plain message; neither is a service fault.
+- **Concurrent edits.** Another user's save reaches your rust-analyzer as a file change, including files
+  you have open. Your own save goes through the existing edit protection.
+- **Single replica.** The workspace server's lock is in-process and assumes one replica; so does the
+  build mutex here. Fine for the alpha.
 
 ## Moving to fprime-wasm 0.2
 
@@ -295,13 +363,24 @@ Checked against 0.2.0-rc.7 source and release notes, not built.
 - **`fprime-project-init` (Step 6):** drop the `[[bin]]` removal (it fails loudly if the entry is missing),
   pass `--fprime-version`, and re-check the `todo!()` starter and `.gitignore` handling against 0.2's
   templates.
+- **`fprime-project-build` (Step 7):** publish `<name>.sym` beside `<name>.wasm` (same verify-then-rename),
+  and re-check `verify`'s arguments and exit status. The CRC section changes every artifact's bytes, so
+  re-take any recorded hashes.
 - **Restriction profiles (Step 5):** change the tag in `PROFILES_URL`. The three files at `v0.2.0-rc.7` are
   byte-identical to 0.1.10's, so the checksums stay.
 
 ## To revisit
 
-- [ ] Copy performance and security: ETag-conditional fetches, reusing a copy across builds, a workspace
-      snapshot endpoint (one atomic request), Git-based fetch (D2)
+- [ ] **Post-alpha, before anything flies: no persistent writable build cache.** Compile the dependencies
+      once at image build time into a read-only, service-owned cache; copy it into a fresh target dir per
+      build (and once per rust-analyzer session). Nothing one build writes survives to the next, which
+      ends the cross-project poisoning and makes the build mutex unnecessary. Measure first: whether Cargo
+      treats the copied dependencies as up to date (timestamps kept, same vendored paths; if not, every
+      build pays the 5–12 s cold compile), and the copy cost (~99 MB, mostly host-side). The alternative
+      is a uid per (user, project) instead of per user.
+
+- [ ] Workspace store on a remote or network filesystem: inotify across hosts doesn't work, so
+      rust-analyzer would need polling or a client-side watcher (D2)
 - [ ] Deeper isolation walkthrough (D1), after the alpha
 - [ ] Widen `writeFile` in `plandev-actions` and drop the cast (D5)
 - [ ] Move to fprime-wasm 0.2 (see "Moving to fprime-wasm 0.2")

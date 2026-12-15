@@ -8,7 +8,7 @@ each reviewed in 10–30 minutes. Each commit leaves the build and tests green.
 decisions or findings, and set "Next up". It is the hand-off between work sessions. This file is for the
 alpha branches only; remove it before anything merges to `develop`.
 
-**Next up:** review Step 2.6 (bounded input and cancellation, uncommitted), then 2.7. 2.4's PR check (a failing
+**Next up:** review the smoke-test Compose overlay (uncommitted, ahead of 2.28), then 2.7. 2.4's PR check (a failing
 test fails the job) waits for the first push of the M2 branch. The M2 branch
 `feat/fprime-rust-alpha-m2-toolchain-service` is stacked on the M1 tip (`cbb046890` and earlier), so its
 PR waits for M1 to merge into `feat/fprime-rust-alpha`.
@@ -172,7 +172,7 @@ accepted the verified artifact. Compilation and verification alone are insuffici
         levels); 2.25 maps rustc's note → info and help → hint.
   - Decided: hand-written validators, no schema library (two flat objects). `dictionaryText` is not
     parsed here: the generator rejects bad JSON (2.20).
-- [x] **2.6. Bound HTTP input and connect cancellation** (`src/server.ts`, 15–25 min; awaiting review)
+- [x] **2.6. Bound HTTP input and connect cancellation** (`src/server.ts`, 15–25 min; reviewed, `86ed16ef7`)
   - [x] Add a shared JSON reader with an enforced byte limit while streaming, a configurable request deadline
         and an abort signal for a dropped client. Map malformed JSON, oversized payloads and
         timeouts to distinct errors. Keep tokens, dictionary bodies and file contents out of logs.
@@ -374,6 +374,13 @@ accepted the verified artifact. Compilation and verification alone are insuffici
 ### Deployment and existing PlanDev services
 
 - [ ] **2.28. Add an optional Compose override** (20–30 min)
+  - Started early for smoke tests (`fprime-toolchain/docker-compose-fprime.yml`, awaiting review):
+    `fprime_toolchain` built inline from `node:24.18.0-bookworm-slim` (production deps, `USER node`)
+    until 2.12 gives it the toolchain image; `init`, a Node `fetch` healthcheck, no published port, an
+    `internal` `fprime_toolchain` network that `plandev_action` joins alongside `default`. No
+    `container_name`, so pd stacks don't collide. Checked in a throwaway project: healthy, `/health`
+    and a 404 answer from a container on the network, no egress, uid 1000, `plandev_action` keeps
+    `default`. Not yet run inside a full stack (`exec plandev_action`). Remaining items below.
   - [ ] Attach the toolchain only to a private internal network shared with `plandev_action`.
         Keep the Action server's existing connections, including the workspace service. Set
         `PUBLIC_ACTION_FPRIME_TOOLCHAIN_URL` on the Action service. Publish no toolchain port.

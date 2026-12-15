@@ -8,9 +8,9 @@ each reviewed in 10–30 minutes. Each commit leaves the build and tests green.
 decisions or findings, and set "Next up". It is the hand-off between work sessions. This file is for the
 alpha branches only; remove it before anything merges to `develop`.
 
-**Next up:** Step 2.4, the service CI job. Record 2.3's commit hash in its checklist entry. The M2
-branch `feat/fprime-rust-alpha-m2-toolchain-service` is stacked on the M1 tip (`cbb046890` and earlier),
-so its PR waits for M1 to merge into `feat/fprime-rust-alpha`.
+**Next up:** Step 2.5, the Action payloads. 2.4's PR check (a failing test fails the job) waits for
+the first push of the M2 branch. The M2 branch `feat/fprime-rust-alpha-m2-toolchain-service` is stacked
+on the M1 tip (`cbb046890` and earlier), so its PR waits for M1 to merge into `feat/fprime-rust-alpha`.
 
 ## Repositories and branches
 
@@ -118,7 +118,7 @@ accepted the verified artifact. Compilation and verification alone are insuffici
 
 ### Service and request contracts
 
-- [x] **2.3. Start a health-only service** (`service/`, 15–20 min; reviewed)
+- [x] **2.3. Start a health-only service** (`service/`, 15–20 min; reviewed, `d58c9fe0d`)
   - [x] Add a Node 24 TypeScript package, lockfile and build/test scripts following `action-server`
         (`.nvmrc` 24.18.0, `engines` 24.x, pinned `typescript`/`@types/node`). `src/server.ts` builds
         the server, `src/main.ts` listens (`PORT`, default 27191, never published) and closes on
@@ -132,9 +132,17 @@ accepted the verified artifact. Compilation and verification alone are insuffici
     `erasableSyntaxOnly`, so an `enum` fails the build). No loader, no build output; the image in 2.12
     copies `src/` and runs `node src/main.ts`. Skipped ESLint/Prettier: add if the package grows.
 - [ ] **2.4. Run service checks in CI** (`.github/workflows/test.yml`, 10–15 min)
-  - [ ] Add an independent job using the package's Node version and lockfile. Run clean install,
+  - [x] Add an independent job using the package's Node version and lockfile. Run clean install,
         build and tests. Keep the native image out of this fast job.
+        `fprime-toolchain-service-tests`: `setup-node` from `.nvmrc` with the lockfile as npm cache
+        key, `npm ci --ignore-scripts && npm rebuild --strict-allow-scripts` like `action-server`,
+        `npm run build`, `npm test`. No `environment` or secrets needed.
   - [ ] Validate the workflow and check that a test failure fails the job on a PR.
+        Done locally: `actionlint` passes; clean install, build and tests pass; a temporary failing
+        test makes `npm test` exit 1. Open: observe the job on the first M2 PR run.
+  - Decided: keep `--strict-allow-scripts` though no current dependency has an install script, so a
+    future one runs only once listed in `package.json` `allowScripts`. With no list it is a no-op
+    (`npm` 11.19.0: exit 0).
 - [ ] **2.5. Define and validate the Action payloads** (20–30 min)
   - [ ] Init takes `crateName`, `sequenceName`, optional `profile` and `dictionaryText`.
         The destination stays with the Action. Build takes `workspaceLocation` (one directory

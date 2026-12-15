@@ -8,7 +8,7 @@ each reviewed in 10–30 minutes. Each commit leaves the build and tests green.
 decisions or findings, and set "Next up". It is the hand-off between work sessions. This file is for the
 alpha branches only; remove it before anything merges to `develop`.
 
-**Next up:** review the smoke-test Compose overlay (uncommitted, ahead of 2.28), then 2.7. 2.4's PR check (a failing
+**Next up:** 2.7. 2.4's PR check (a failing
 test fails the job) waits for the first push of the M2 branch. The M2 branch
 `feat/fprime-rust-alpha-m2-toolchain-service` is stacked on the M1 tip (`cbb046890` and earlier), so its
 PR waits for M1 to merge into `feat/fprime-rust-alpha`.
@@ -243,7 +243,7 @@ accepted the verified artifact. Compilation and verification alone are insuffici
   - [ ] Verify a clean retry gets fresh scratch. Check an interrupted supervisor cannot hand
         a surviving job's identity to a new request.
 - [ ] **2.12. Package and smoke-test the runtime** (`Dockerfile`, 20–30 min)
-  - Started with the overlay above: the M1 stage is now `toolchain`; `service-deps` runs `npm ci
+  - Started with the smoke-test overlay in 2.28 (`d792a1958`): the M1 stage is now `toolchain`; `service-deps` runs `npm ci
     --omit=dev` on `node:24.18.0-bookworm-slim`, and the default `service` stage copies in its `node`
     binary (no npm), `node_modules`, `package.json` and `src/`, runs as `1000:1000`, `CMD node src/main.ts`.
     `.dockerignore` keeps the host `node_modules` out. Checked: M1 init + build of the Ref dictionary's
@@ -380,7 +380,7 @@ accepted the verified artifact. Compilation and verification alone are insuffici
 ### Deployment and existing PlanDev services
 
 - [ ] **2.28. Add an optional Compose override** (20–30 min)
-  - Started early for smoke tests (`fprime-toolchain/docker-compose-fprime.yml`, awaiting review):
+  - Started early for smoke tests (`fprime-toolchain/docker-compose-fprime.yml`; `bb3fcf902`, `d792a1958`):
     `fprime_toolchain` builds `fprime-toolchain/Dockerfile`'s default `service` target (see 2.12), with
     `init`, a Node `fetch` healthcheck, no published port and an `internal` `fprime_toolchain` network
     that `plandev_action` joins alongside `default`. No `container_name`, so pd stacks don't collide.

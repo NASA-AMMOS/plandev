@@ -1313,19 +1313,17 @@ public class HasuraRequests implements AutoCloseable {
    * @return The HasuraRequestFailure from this expansion failing.
    */
   public HasuraRequestFailure expandFailingSequenceTemplates(
-      final int modelId,
       final int simulationDatasetId,
       final Boolean force,
       String ...seqIds
   ) {
-    return assertThrowsExactly(HasuraRequestFailure.class, () -> expandSequenceTemplates(modelId, simulationDatasetId, force, seqIds));
+    return assertThrowsExactly(HasuraRequestFailure.class, () -> expandSequenceTemplates(simulationDatasetId, force, seqIds));
   }
 
   /**
    * Run sequence expansion.
    */
   public void expandSequenceTemplates(
-      final int modelId,
       final int simulationDatasetId,
       final Boolean force,
       String ...seqIds
@@ -1337,7 +1335,6 @@ public class HasuraRequests implements AutoCloseable {
     }
     final var variables = Json.createObjectBuilder()
                               .add("simulationDatasetId", simulationDatasetId)
-                              .add("modelId", modelId)
                               .add("seqIds", seqIdArray);
 
     if(force != null) {

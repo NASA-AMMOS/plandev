@@ -190,7 +190,7 @@ public class CommandExpansionConstraintsTests {
    */
   private void expectSuccessfulExpansion(String seqId, SimulationResponse simDataset, Boolean force) throws IOException {
     // Expansion does not throw
-    assertDoesNotThrow(() -> hasura.expandSequenceTemplates(modelId, simDataset.simDatasetId(), force, seqId));
+    assertDoesNotThrow(() -> hasura.expandSequenceTemplates(simDataset.simDatasetId(), force, seqId));
 
     // There should be one expanded templates in the db now, as one sequence was expanded
     final var expectedExpandedTemplate = new ExpandedTemplate(seqId, simDataset.simDatasetId(), expectedExpansionResults(seqId, simDataset.simDatasetId(), planId));
@@ -255,7 +255,6 @@ public class CommandExpansionConstraintsTests {
   void nonSuccessfulSimFails(SimulationStatus status, Boolean force) throws IOException {
     hasura.setSimStatus(initialSimulation.simDatasetId(), status);
     final var ex = hasura.expandFailingSequenceTemplates(
-        modelId,
         initialSimulation.simDatasetId(),
         force,
         initialSimSeqId);
@@ -292,7 +291,6 @@ public class CommandExpansionConstraintsTests {
     hasura.markSimCanceled(initialSimulation.simDatasetId());
 
     final var ex = hasura.expandFailingSequenceTemplates(
-        modelId,
         initialSimulation.simDatasetId(),
         force,
         initialSimSeqId);
@@ -320,7 +318,6 @@ public class CommandExpansionConstraintsTests {
   @ValueSource(booleans = {true, false})
   void nonexistentSimFails(Boolean force) {
     final var ex = hasura.expandFailingSequenceTemplates(
-        modelId,
         -1,
         force,
         initialSimSeqId);
@@ -360,7 +357,6 @@ public class CommandExpansionConstraintsTests {
 
     // Expansion should fail
     final var ex = hasura.expandFailingSequenceTemplates(
-        modelId,
         initialSimulation.simDatasetId(),
         force,
         initialSimSeqId);
@@ -417,7 +413,6 @@ public class CommandExpansionConstraintsTests {
 
     // Expansion should fail
     final var ex = hasura.expandFailingSequenceTemplates(
-        modelId,
         initialSimulation.simDatasetId(),
         force,
         initialSimSeqId);
@@ -466,7 +461,6 @@ public class CommandExpansionConstraintsTests {
   void noConstraintsForceOff(Boolean force) {
     // Run expansion without running constraints first
     final var ex = hasura.expandFailingSequenceTemplates(
-        modelId,
         initialSimulation.simDatasetId(),
         force,
         initialSimSeqId);
@@ -587,7 +581,6 @@ public class CommandExpansionConstraintsTests {
      */
     private List<UncheckedConstraint> expectFailedExpansion(Boolean force) {
       final var ex = hasura.expandFailingSequenceTemplates(
-          modelId,
           currentSimulation.simDatasetId(),
           force,
           currentSeqId);

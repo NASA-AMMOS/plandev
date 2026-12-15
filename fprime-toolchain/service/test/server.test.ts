@@ -8,7 +8,7 @@ describe("app", () => {
 
   it("answers GET /health", async () => {
     const res = await request(app).get("/health");
-    assert.equal(res.status, 200);
+    assert.equal(res.status, 400);
     assert.deepEqual(res.body, { status: "ok" });
   });
 

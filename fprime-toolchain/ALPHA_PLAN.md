@@ -243,6 +243,12 @@ accepted the verified artifact. Compilation and verification alone are insuffici
   - [ ] Verify a clean retry gets fresh scratch. Check an interrupted supervisor cannot hand
         a surviving job's identity to a new request.
 - [ ] **2.12. Package and smoke-test the runtime** (`Dockerfile`, 20–30 min)
+  - Started with the overlay above: the M1 stage is now `toolchain`; `service-deps` runs `npm ci
+    --omit=dev` on `node:24.18.0-bookworm-slim`, and the default `service` stage copies in its `node`
+    binary (no npm), `node_modules`, `package.json` and `src/`, runs as `1000:1000`, `CMD node src/main.ts`.
+    `.dockerignore` keeps the host `node_modules` out. Checked: M1 init + build of the Ref dictionary's
+    starter still pass in the `service` image as uid 1000 and as root. Still open: the launcher, the
+    rest below.
   - [ ] Build the launcher and service in stages. Add Node 24, the launcher and compiled service
         to the M1 image. Retain the local init and build commands. Check Git and archive tools are
         present. Leave deployment opt-in.
@@ -375,12 +381,12 @@ accepted the verified artifact. Compilation and verification alone are insuffici
 
 - [ ] **2.28. Add an optional Compose override** (20–30 min)
   - Started early for smoke tests (`fprime-toolchain/docker-compose-fprime.yml`, awaiting review):
-    `fprime_toolchain` built inline from `node:24.18.0-bookworm-slim` (production deps, `USER node`)
-    until 2.12 gives it the toolchain image; `init`, a Node `fetch` healthcheck, no published port, an
-    `internal` `fprime_toolchain` network that `plandev_action` joins alongside `default`. No
-    `container_name`, so pd stacks don't collide. Checked in a throwaway project: healthy, `/health`
-    and a 404 answer from a container on the network, no egress, uid 1000, `plandev_action` keeps
-    `default`. Not yet run inside a full stack (`exec plandev_action`). Remaining items below.
+    `fprime_toolchain` builds `fprime-toolchain/Dockerfile`'s default `service` target (see 2.12), with
+    `init`, a Node `fetch` healthcheck, no published port and an `internal` `fprime_toolchain` network
+    that `plandev_action` joins alongside `default`. No `container_name`, so pd stacks don't collide.
+    Needs the root `.env` (Compose interpolates the whole merged file). Checked in a throwaway project:
+    healthy, `/health` answers from a container on the network, no egress, uid 1000, toolchain on the
+    PATH, `plandev_action` keeps `default`. Not yet run inside a full stack (`exec plandev_action`).
   - [ ] Attach the toolchain only to a private internal network shared with `plandev_action`.
         Keep the Action server's existing connections, including the workspace service. Set
         `PUBLIC_ACTION_FPRIME_TOOLCHAIN_URL` on the Action service. Publish no toolchain port.

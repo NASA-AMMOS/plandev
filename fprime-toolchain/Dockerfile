@@ -3,10 +3,13 @@
 #
 #   docker build -t plandev-fprime-toolchain fprime-toolchain
 #
+# The default target is `service`, the toolchain plus its internal HTTP service (service/), run as uid 1000.
+# `--target toolchain` builds the toolchain alone, as root.
+#
 #   health check:
 #   docker run --rm plandev-fprime-toolchain sh -c \
 #     'rustc -V && cargo -V && rust-analyzer --version && rustfmt -V && fprime-wasm --version && wasm-opt --version'
-FROM rust:1.100.0-bookworm
+FROM rust:1.100.0-bookworm AS toolchain
 
 ARG FPRIME_WASM_VERSION=0.1.10
 ARG BINARYEN_VERSION=version_132
@@ -74,3 +77,22 @@ RUN mkdir -p /opt/fprime/profiles && cd /opt/fprime/profiles \
 # `fprime-project-init`: `fprime-wasm init`, adapted to this image. `fprime-project-build`: build and verify
 # one sequence, keeping the last good .wasm. See the scripts.
 COPY --chmod=755 fprime-project-init fprime-project-build /usr/local/bin/
+
+FROM node:24.18.0-bookworm-slim AS service-deps
+
+WORKDIR /app
+COPY service/package.json service/package-lock.json ./
+RUN npm ci --omit=dev --ignore-scripts
+
+FROM toolchain AS service
+
+# Node's binary only: the service needs no npm at runtime. Both stages are bookworm, so its libraries match.
+COPY --from=service-deps /usr/local/bin/node /usr/local/bin/node
+
+WORKDIR /app
+COPY --from=service-deps /app/node_modules ./node_modules
+COPY service/package.json ./
+COPY service/src ./src
+
+USER 1000:1000
+CMD ["node", "src/main.ts"]

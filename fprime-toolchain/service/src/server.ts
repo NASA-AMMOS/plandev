@@ -1,4 +1,5 @@
 import express from "express";
+import { errorBody } from "./payloads.ts";
 
 /** The internal toolchain service. Routes are added here as the Init and Build steps land. */
 export function createApp(): express.Express {
@@ -8,7 +9,7 @@ export function createApp(): express.Express {
     res.json({ status: "ok" });
   });
   app.use((_req, res) => {
-    res.status(404).json({ error: "NOT_FOUND" });
+    res.status(404).json(errorBody("NOT_FOUND", "no such route"));
   });
   return app;
 }

@@ -8,9 +8,10 @@ each reviewed in 10–30 minutes. Each commit leaves the build and tests green.
 decisions or findings, and set "Next up". It is the hand-off between work sessions. This file is for the
 alpha branches only; remove it before anything merges to `develop`.
 
-**Next up:** Step 2.5, the Action payloads. 2.4's PR check (a failing test fails the job) waits for
-the first push of the M2 branch. The M2 branch `feat/fprime-rust-alpha-m2-toolchain-service` is stacked
-on the M1 tip (`cbb046890` and earlier), so its PR waits for M1 to merge into `feat/fprime-rust-alpha`.
+**Next up:** review Step 2.5 (the Action payloads, uncommitted), then 2.6. 2.4's PR check (a failing
+test fails the job) waits for the first push of the M2 branch. The M2 branch
+`feat/fprime-rust-alpha-m2-toolchain-service` is stacked on the M1 tip (`cbb046890` and earlier), so its
+PR waits for M1 to merge into `feat/fprime-rust-alpha`.
 
 ## Repositories and branches
 
@@ -145,16 +146,32 @@ accepted the verified artifact. Compilation and verification alone are insuffici
   - Decided: keep `--strict-allow-scripts` though no current dependency has an install script, so a
     future one runs only once listed in `package.json` `allowScripts`. With no list it is a no-op
     (`npm` 11.19.0: exit 0).
-- [ ] **2.5. Define and validate the Action payloads** (20–30 min)
-  - [ ] Init takes `crateName`, `sequenceName`, optional `profile` and `dictionaryText`.
+- [x] **2.5. Define and validate the Action payloads** (`src/payloads.ts`, 20–30 min; awaiting review)
+  - [x] Init takes `crateName`, `sequenceName`, optional `profile` and `dictionaryText`.
         The destination stays with the Action. Build takes `workspaceLocation` (one directory
         name under `/ws`), `sequencePath` (workspace-relative) and `dictionaryHash` (SHA-256).
         Reject unexpected fields including a uid, command, username or absolute host path.
         Neither route takes a user token, role or workspace id.
-  - [ ] Define Init success as relative text files and Build success as `commit`, `wasmBase64`,
+        `parseInitRequest`/`parseBuildRequest` throw `InvalidRequest` on a non-object body, any extra
+        own key (`__proto__` included), a missing or empty field or a bad format. Names match
+        `^[A-Za-z][A-Za-z0-9_-]{0,63}$`, profile `^[a-z][a-z0-9_-]{0,63}$`, hash lowercase hex.
+        `workspaceLocation` refuses `/`, `\`, NUL, `.` and `..` but allows any other character, since
+        `disk_location` comes from the workspace name (spaces, parentheses). `sequencePath` refuses a
+        leading `/` and NUL only; traversal and the rest wait for 2.15. Messages name fields, never values.
+  - [x] Define Init success as relative text files and Build success as `commit`, `wasmBase64`,
         `log`, `diagnostics`. Define a bounded error with a stable code, message and optional
         commit, diagnostics and log. Failed responses cannot contain publishable files or wasm.
         Test one valid and one invalid fixture per operation. Keep routes disabled.
+        `InitSuccess` is `{ files: [{ path, content }] }` (no mode: 2.17 restores `.cargo/wasm-link`'s).
+        `ErrorBody` is `{ error: <code>, message, commit?, diagnostics?, log? }`, the 404's shape too;
+        it has no files or wasm field (a `@ts-expect-error` test holds that). `errorBody()` caps the
+        message at 1 KiB, keeps the log's last 64 KiB and the first 200 diagnostics. `ERROR_CODES` lists
+        the codes later steps return, so the Action client (2.34b) can be written against one list.
+        No routes added. `npm run build` and `npm test` (17 tests) pass.
+        `Diagnostic.severity` reuses plandev-ui's `LintSeverity` (`error | warning | info | hint`, CodeMirror's
+        levels); 2.25 maps rustc's note → info and help → hint.
+  - Decided: hand-written validators, no schema library (two flat objects). `dictionaryText` is not
+    parsed here: the generator rejects bad JSON (2.20).
 - [ ] **2.6. Bound HTTP input and connect cancellation** (15–25 min)
   - [ ] Add a shared JSON reader with an enforced byte limit while streaming, a configurable request deadline
         and an abort signal for a dropped client. Map malformed JSON, oversized payloads and
@@ -844,6 +861,8 @@ Checked against 0.2.0-rc.7 source and release notes, not built.
 - **`fprime-project-build` (Step 7):** publish `<name>.sym` beside `<name>.wasm` (same verify-then-rename),
   and re-check `verify`'s arguments and exit status. The CRC section changes every artifact's bytes, so
   re-take any recorded hashes.
+- **Build response (Step 2.5):** with the `.sym` published, `BuildSuccess` needs a `symBase64` beside
+  `wasmBase64`, and the Build Action writes both.
 - **Restriction profiles (Step 5):** change the tag in `PROFILES_URL`. The three files at `v0.2.0-rc.7` are
   byte-identical to 0.1.10's, so the checksums stay.
 

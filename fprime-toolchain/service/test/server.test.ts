@@ -16,7 +16,7 @@ describe("app", () => {
     for (const [method, path] of [["get", "/nope"], ["post", "/health"], ["get", "/health/x"]] as const) {
       const res = await request(app)[method](path);
       assert.equal(res.status, 404, `${method} ${path}`);
-      assert.deepEqual(res.body, { error: "NOT_FOUND" });
+      assert.deepEqual(res.body, { error: "NOT_FOUND", message: "no such route" });
     }
   });
 });

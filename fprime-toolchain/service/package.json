@@ -7,7 +7,7 @@
   "scripts": {
     "build": "tsc",
     "start": "node src/main.ts",
-    "test": "node --test 'test/**/*.test.ts'"
+    "test": "bash -c 'node --test \"test/**/*.test.ts\" | tee fprime-toolchain-service-test-report.log; exit ${PIPESTATUS[0]}'"
   },
   "engines": {
     "node": "24.x"

@@ -123,6 +123,19 @@ jobs:
           path: |
             **/fprime-toolchain/service/fprime-toolchain-service-test-report.log
 
+  fprime-sandbox-tests:
+    runs-on: ubuntu-latest
+    # The toolchain image's Rust, as root: the tests run the launcher as nobody and check it refuses root.
+    container: rust:1.100.0-bookworm
+    defaults:
+      run:
+        working-directory: ./fprime-toolchain/fprime-sandbox
+    steps:
+      - name: Checkout Repo
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+      - name: Run Tests
+        run: cargo test --locked
+
   db-tests:
     runs-on: ubuntu-latest
     environment: e2e-test

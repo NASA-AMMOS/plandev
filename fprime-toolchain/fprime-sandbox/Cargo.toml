@@ -1,0 +1,10 @@
+# The launcher the toolchain service runs every job command through (D1 in ALPHA_PLAN.md). Linux only:
+# test it in the toolchain's base image, as root (see src/main.rs).
+[package]
+name = "fprime-sandbox"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+libc = "0.2"

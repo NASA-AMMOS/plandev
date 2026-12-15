@@ -8,7 +8,7 @@ each reviewed in 10–30 minutes. Each commit leaves the build and tests green.
 decisions or findings, and set "Next up". It is the hand-off between work sessions. This file is for the
 alpha branches only; remove it before anything merges to `develop`.
 
-**Next up:** 2.7. 2.4's PR check (a failing
+**Next up:** 2.8. 2.4's PR check (a failing
 test fails the job) waits for the first push of the M2 branch. The M2 branch
 `feat/fprime-rust-alpha-m2-toolchain-service` is stacked on the M1 tip (`cbb046890` and earlier), so its
 PR waits for M1 to merge into `feat/fprime-rust-alpha`.
@@ -199,13 +199,44 @@ accepted the verified artifact. Compilation and verification alone are insuffici
 
 ### Subprocesses and scratch space
 
-- [ ] **2.7. Add the launcher and resource limits** (`fprime-sandbox/`, 20–25 min)
-  - [ ] Add a small Linux Rust binary and lockfile. Refuse root or effective capabilities.
+- [x] **2.7. Add the launcher and resource limits** (`fprime-sandbox/`, 20–25 min; reviewed)
+  - [x] Add a small Linux Rust binary and lockfile. Refuse root or effective capabilities.
         Disable core dumps and set a generous configurable process limit per job uid. Leave
         the file-size limit unset by default. Fail before exec if a required restriction fails.
-  - [ ] Use a test child to inspect limits, argv and exit status. Exercise invalid settings,
+        `fprime-sandbox [--max-processes N] -- /abs/PROGRAM [ARG...]`, one dependency (`libc`;
+        2.8's `seccompiler` uses it too), `compile_error!` off Linux. Refuses uid or gid 0 (real or
+        effective) and a non-zero `CapEff` from `/proc/self/status` (fails closed if unreadable). Sets
+        `RLIMIT_CORE` 0 and `RLIMIT_NPROC` N (default 4096; counts threads), soft = hard, then execs in
+        place, so the job's exit status is the launcher's. Its own failures exit 125 (nothing ran),
+        126 not executable, 127 not found, as env(1) does. PROGRAM must be absolute: no PATH lookup.
+        No file-size option: add one if measurements call for it.
+  - [x] Use a test child to inspect limits, argv and exit status. Exercise invalid settings,
         a failed limit and a missing executable. Keep it out of the service until 2.8.
-- [ ] **2.8. Enforce the D1 syscall policy** (20–30 min)
+        `tests/launcher.rs` (6 tests), /bin/sh as the child. Run as root in `rust:1.100.0-bookworm`
+        (locally via `docker run`, see `src/main.rs`; CI job `fprime-sandbox-tests`): the launcher runs as
+        nobody, and root and gid 0 are checked as refused. A failed limit: a lowered hard
+        `RLIMIT_NPROC` the launcher can't raise. Also passes as non-root (the root test skips).
+        Not tested: the capabilities refusal alone (as root, uid 0 is refused anyway; a non-root
+        process with ambient capabilities is awkward to set up). Revisit in the 2.12 image tests.
+- [ ] **2.8. Cut jobs off from the network and from other processes** (D1 syscall policy, 20–30 min)
+  - Outcome: nothing a job runs can reach the network, tamper with another process or gain
+    privileges, whatever its code does. This includes a malicious build script or proc macro, and
+    any process it starts.
+    - **No network.** A job cannot open an IPv4 or IPv6 connection or listener, so it can't download
+      anything, send data out or reach other containers, the Action server included. Without
+      netlink and packet sockets it also can't read or change network settings, or capture
+      traffic. This is the job-level block: the container's internal network (2.28) still lets Node
+      reach the Action server, so it doesn't stop jobs on its own.
+    - **No reaching into other processes.** A job can't attach a debugger to another process or read
+      or write its memory, including Node's or another job's.
+    - **No side door.** io_uring is blocked, because it can open sockets without the system call the
+      filter checks.
+    - **No privilege gain.** Even running a setuid program or a file with capabilities gives a job no
+      more privileges than it started with.
+    - **Still works.** Pipes, Unix sockets (Cargo's jobserver and rust-analyzer use them) and
+      ordinary files in its own scratch.
+    - **Not covered here.** Sockets a job inherits already open. Seccomp blocks creating sockets,
+      not using inherited ones, so the runner must pass none (checked in 2.10).
   - [ ] Add `seccompiler` to the launcher. Apply no-new-privileges and D1 before exec.
         Deny the listed socket families, tracing, cross-process memory calls and io_uring.
         Retain local pipes and Unix sockets.

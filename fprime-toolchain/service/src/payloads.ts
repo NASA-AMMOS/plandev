@@ -55,11 +55,9 @@ export type BuildSuccess = {
 /** Stable error codes. Clients branch on these, never on `message`. */
 export const ERROR_CODES = [
   "NOT_FOUND", // unknown route
-  "INVALID_REQUEST", // the body breaks this contract
-  // Reserved for the steps that return them: 2.6 (input), 2.14–2.18 (workspace and snapshot), 2.20–2.26.
-  "MALFORMED_JSON",
-  "PAYLOAD_TOO_LARGE",
-  "TIMEOUT",
+  "INVALID_REQUEST", // the body is unreadable, oversized (413) or breaks this contract
+  "TIMEOUT", // the request deadline passed
+  // Reserved for the steps that return them: 2.14–2.18 (workspace and snapshot), 2.20–2.26.
   "WORKSPACE_NOT_FOUND",
   "SEQUENCE_NOT_FOUND",
   "NO_COMMIT",

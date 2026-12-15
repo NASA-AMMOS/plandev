@@ -8,7 +8,7 @@ each reviewed in 10–30 minutes. Each commit leaves the build and tests green.
 decisions or findings, and set "Next up". It is the hand-off between work sessions. This file is for the
 alpha branches only; remove it before anything merges to `develop`.
 
-**Next up:** review Step 2.5 (the Action payloads, uncommitted), then 2.6. 2.4's PR check (a failing
+**Next up:** review Step 2.6 (bounded input and cancellation, uncommitted), then 2.7. 2.4's PR check (a failing
 test fails the job) waits for the first push of the M2 branch. The M2 branch
 `feat/fprime-rust-alpha-m2-toolchain-service` is stacked on the M1 tip (`cbb046890` and earlier), so its
 PR waits for M1 to merge into `feat/fprime-rust-alpha`.
@@ -146,7 +146,7 @@ accepted the verified artifact. Compilation and verification alone are insuffici
   - Decided: keep `--strict-allow-scripts` though no current dependency has an install script, so a
     future one runs only once listed in `package.json` `allowScripts`. With no list it is a no-op
     (`npm` 11.19.0: exit 0).
-- [x] **2.5. Define and validate the Action payloads** (`src/payloads.ts`, 20–30 min; awaiting review)
+- [x] **2.5. Define and validate the Action payloads** (`src/payloads.ts`, 20–30 min; reviewed, `0973a5ea6`)
   - [x] Init takes `crateName`, `sequenceName`, optional `profile` and `dictionaryText`.
         The destination stays with the Action. Build takes `workspaceLocation` (one directory
         name under `/ws`), `sequencePath` (workspace-relative) and `dictionaryHash` (SHA-256).
@@ -172,14 +172,30 @@ accepted the verified artifact. Compilation and verification alone are insuffici
         levels); 2.25 maps rustc's note → info and help → hint.
   - Decided: hand-written validators, no schema library (two flat objects). `dictionaryText` is not
     parsed here: the generator rejects bad JSON (2.20).
-- [ ] **2.6. Bound HTTP input and connect cancellation** (15–25 min)
-  - [ ] Add a shared JSON reader with an enforced byte limit while streaming, a configurable request deadline
+- [x] **2.6. Bound HTTP input and connect cancellation** (`src/server.ts`, 15–25 min; awaiting review)
+  - [x] Add a shared JSON reader with an enforced byte limit while streaming, a configurable request deadline
         and an abort signal for a dropped client. Map malformed JSON, oversized payloads and
         timeouts to distinct errors. Keep tokens, dictionary bodies and file contents out of logs.
         Size the default limit for Init's `dictionaryText`: real mission dictionaries are likely
         several MB, not MathDeployment's 244 KB.
-  - [ ] Test chunked input over the limit, invalid JSON, disconnect before completion and a
+        `createApp({ init, build })` mounts POST `/init` and `/build` only when given a
+        `JsonHandler(body, signal)` (none yet). Each runs a deadline middleware, then
+        `express.json({ limit, inflate: false })` (raw-body counts bytes as they stream; no compressed
+        bodies). Constants, no env settings: 32 MiB (Express's default 100 KB would refuse MathDeployment)
+        and 15 min. The deadline runs from the first byte, so it covers a slow upload. The signal, passed
+        through `res.locals`, aborts on the deadline (504 `TIMEOUT`, `Connection: close`) or when the
+        response closes unfinished (client gone). Errors: `INVALID_REQUEST` with the reader's status
+        (400 unreadable JSON, 413 oversized) or 400 for the handler's `InvalidRequest`; 500 `INTERNAL`
+        (logged). A parse error is never logged or echoed: its message quotes the body and body-parser
+        attaches all of it. `MALFORMED_JSON` and `PAYLOAD_TOO_LARGE` dropped from `ERROR_CODES`: the only
+        client is our Action.
+  - [x] Test chunked input over the limit, invalid JSON, disconnect before completion and a
         normal response. Use a test handler. No real toolchain subprocess yet.
+        Also the timeout; the invalid JSON test checks nothing is logged. `npm run build` and `npm test`
+        (22 tests) pass.
+  - Known limit: on an oversized body body-parser reads the rest off and discards it before
+    answering 413, so an endless chunked upload holds the connection until the deadline.
+    Memory stays bounded. Respond and close at the limit if that matters.
 
 ### Subprocesses and scratch space
 

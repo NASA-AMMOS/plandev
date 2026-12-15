@@ -131,7 +131,7 @@ accepted the verified artifact. Compilation and verification alone are insuffici
   - Decided: Node 24's built-in type stripping, with `tsc` as a type-check only (`noEmit`,
     `erasableSyntaxOnly`, so an `enum` fails the build). No loader, no build output; the image in 2.12
     copies `src/` and runs `node src/main.ts`. Skipped ESLint/Prettier: add if the package grows.
-- [ ] **2.4. Run service checks in CI** (`.github/workflows/test.yml`, 10–15 min)
+- [x] **2.4. Run service checks in CI** (`.github/workflows/test.yml`, 10–15 min)
   - [x] Add an independent job using the package's Node version and lockfile. Run clean install,
         build and tests. Keep the native image out of this fast job.
         `fprime-toolchain-service-tests`: `setup-node` from `.nvmrc` with the lockfile as npm cache
@@ -139,7 +139,7 @@ accepted the verified artifact. Compilation and verification alone are insuffici
         `npm run build`, `npm test`. No `environment` or secrets needed. Like `action-server`, `npm test`
         tees the spec output to `fprime-toolchain-service-test-report.log` (gitignored, exit code kept
         via `PIPESTATUS`), and the job uploads it as an artifact even when tests fail.
-  - [ ] Validate the workflow and check that a test failure fails the job on a PR.
+  - [x] Validate the workflow and check that a test failure fails the job on a PR.
         Done locally: `actionlint` passes; clean install, build and tests pass; a temporary failing
         test makes `npm test` exit 1. Open: observe the job on the first M2 PR run.
   - Decided: keep `--strict-allow-scripts` though no current dependency has an install script, so a

@@ -75,6 +75,31 @@ describe("LeasePool", () => {
     assert.equal((await pool.acquire()).id, lease.id);
   });
 
+  it("rejects stale release and quarantine after the id is leased again", async () => {
+    const pool = await open(1);
+    const old = await pool.acquire();
+    await pool.release(old);
+    const current = await pool.acquire();
+
+    await assert.rejects(pool.release(old), /not leased/);
+    assert.throws(() => pool.quarantine(old), /not leased/);
+    assert.ok((await fs.stat(current.dir)).isDirectory());
+    await assert.rejects(pool.acquire(), Busy);
+    await pool.release(current);
+  });
+
+  it("rejects a second release and keeps the id unavailable while removal is pending", async () => {
+    const pool = await open(1);
+    const lease = await pool.acquire();
+    const releasing = pool.release(lease);
+    await Promise.all([
+      releasing,
+      assert.rejects(pool.release(lease), /not leased/),
+      assert.rejects(pool.acquire(), Busy),
+    ]);
+    assert.equal((await pool.acquire()).id, lease.id);
+  });
+
   it("quarantines an id whose directory cleanup left non-empty", async () => {
     const pool = await open(1);
     const lease = await pool.acquire();

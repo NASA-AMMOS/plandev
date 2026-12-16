@@ -31,7 +31,8 @@ export class LeasePool {
   readonly #chown: NonNullable<LeasePoolOptions["chown"]>;
   // Released ids go to the back, so an id is reused as late as possible.
   readonly #free: number[];
-  readonly #held = new Set<number>();
+  // Each acquisition has a distinct object, even when the id and directory are reused.
+  readonly #held = new Set<Lease>();
 
   private constructor(parent: string, ids: number[], chown: LeasePoolOptions["chown"]) {
     this.#parent = parent;
@@ -50,32 +51,25 @@ export class LeasePool {
     if (!st.isDirectory() || (st.mode & 0o777) !== 0o711 || st.uid !== process.getuid?.()) {
       throw new Error(`scratch parent ${parent} must be a 0711 directory owned by this process`);
     }
+    const existing = new Set(await fs.readdir(parent));
     const ids = Array.from({ length: count }, (_, i) => first + i);
-    const pool = new LeasePool(parent, ids, chown);
-    for (const name of await fs.readdir(parent)) {
-      const id = Number(name);
-      if (String(id) === name && ids.includes(id)) pool.#quarantine(id);
-    }
-    return pool;
+    return new LeasePool(parent, ids.filter((id) => !existing.has(String(id))), chown);
   }
 
-  /** Leases a free id and creates its job directory: 0700, then handed to the id. Throws `Busy` if none. */
+  /** Leases a free id and its 0700 directory. Pass the returned object to release or quarantine exactly once. */
   async acquire(): Promise<Lease> {
     for (;;) {
       const id = this.#free.shift();
       if (id === undefined) throw new Busy("no job identity is free; retry later");
-      this.#held.add(id);
       const dir = path.join(this.#parent, String(id));
       try {
         await fs.mkdir(dir, { mode: 0o700 });
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code === "EEXIST") {
           // Someone else's state: never hand it out.
-          this.#quarantine(id);
           continue;
         }
         // Nothing was created.
-        this.#held.delete(id);
         this.#free.unshift(id);
         throw err;
       }
@@ -88,7 +82,9 @@ export class LeasePool {
         await this.#removeOrQuarantine(id, dir);
         throw err;
       }
-      return { id, dir };
+      const lease = Object.freeze({ id, dir });
+      this.#held.add(lease);
+      return lease;
     }
   }
 
@@ -97,7 +93,7 @@ export class LeasePool {
    * directory; if that fails the id is quarantined and the error rethrown.
    */
   async release(lease: Lease): Promise<void> {
-    if (!this.#held.has(lease.id)) throw new Error(`id ${lease.id} is not leased`);
+    this.#consume(lease);
     if (!(await this.#removeOrQuarantine(lease.id, lease.dir))) {
       throw new Error(`job directory for id ${lease.id} could not be removed; id quarantined`);
     }
@@ -105,26 +101,22 @@ export class LeasePool {
 
   /** Never reuses the id in this process: cleanup failed or couldn't be confirmed. */
   quarantine(lease: Lease): void {
-    if (!this.#held.has(lease.id)) throw new Error(`id ${lease.id} is not leased`);
-    this.#quarantine(lease.id);
+    this.#consume(lease);
+  }
+
+  // Consume before the first await. Only a successful rmdir can put the id back in #free.
+  #consume(lease: Lease): void {
+    if (!this.#held.delete(lease)) throw new Error(`id ${lease.id} is not leased to this job`);
   }
 
   async #removeOrQuarantine(id: number, dir: string): Promise<boolean> {
     try {
       await fs.rmdir(dir);
     } catch {
-      this.#quarantine(id);
+      // Leave the id out of #free until the container restarts.
       return false;
     }
-    this.#held.delete(id);
     this.#free.push(id);
     return true;
-  }
-
-  #quarantine(id: number): void {
-    this.#held.delete(id);
-    const i = this.#free.indexOf(id);
-    if (i >= 0) this.#free.splice(i, 1);
-    // ponytail: a quarantined id stays out until the container restarts; add a re-check if pools run dry.
   }
 }

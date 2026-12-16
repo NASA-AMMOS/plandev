@@ -8,7 +8,7 @@ each reviewed in 10–30 minutes. Each commit leaves the build and tests green.
 decisions or findings, and set "Next up". It is the hand-off between work sessions. This file is for the
 alpha branches only; remove it before anything merges to `develop`.
 
-**Next up:** 2.8b. 2.8a done and D14 accepted 2026-12-16.
+**Next up:** 2.8c. 2.8b (privilege checks in `launcher/launcher.py`) done 2026-12-16.
 D13 puts the build workflow in Python. D14 proposes a standard-library Python launcher and
 Docker's default seccomp profile for the alpha. The launcher language and the network policy
 are independent decisions. Keep the reviewed 2.7 binary until the replacement passes 2.12b.
@@ -285,13 +285,20 @@ D13 proposes the worker pipe contract.
         the review decision in D14 before depending on this profile.
         Decided 2026-12-16: not required. Jobs may keep IP sockets and reach Node, the Action
         server and each other. No per-job filter for the alpha.
-- [ ] **2.8b. Port the privilege checks to Python** (15–20 min)
-  - [ ] Add a Linux-only, standard-library `launcher.py` outside writable paths. Match 2.7's
+- [x] **2.8b. Port the privilege checks to Python** (15–20 min)
+  - [x] Add a Linux-only, standard-library `launcher.py` outside writable paths. Match 2.7's
         real and effective uid/gid checks, supplementary group rule and zero `CapEff` and
         `CapPrm`. Require inherited `NoNewPrivs: 1`. Reject missing, malformed or unreadable
         status. Use explicit failures, never Python assertions for enforcement.
-  - [ ] Port the status fixtures, including the primary gid alone, extra groups, nonzero
+  - [x] Port the status fixtures, including the primary gid alone, extra groups, nonzero
         masks and missing fields. Keep this code behind tests.
+  - Done: `fprime-toolchain/launcher/launcher.py` (`check_status`, `check_process`, `Refused`) and
+    `test_launcher.py` (stdlib `unittest`). No `main` or exec yet (2.8c). Differences from 2.7: also
+    refuses a saved uid/gid of 0 (`getresuid`/`getresgid`); Groups must match the gid as the kernel
+    prints it (text, so `020001` refuses); cap masks must be lowercase hex digits only (`int()` alone
+    would take `0x0`, `+0`, `0_0`). Checked in the toolchain image (Python 3.11.2): 5 tests pass as
+    65534 with `no-new-privileges`, also under `-O`, and as root (refuses `root`); without
+    `no-new-privileges` `check_process` refuses, and `--user 65534:0` refuses as root.
 - [ ] **2.8c. Port limits and exec behavior** (20–30 min)
   - [ ] Preserve the 2.7 argv contract, absolute executable, positive process limit (4096
         default), soft and hard core limit zero and soft and hard process limits equal.

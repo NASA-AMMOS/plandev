@@ -1,24 +1,38 @@
-"""Checks that it runs as an ordinary unprivileged job, then (from 2.8c) restricts itself and execs the job.
+"""Restricts itself, then execs one job command in its place.
 
-The Python port of fprime-sandbox (D14). The service will start it as a job's leased uid/gid with
+    /usr/bin/python3 -I -S launcher.py [--max-processes N] -- PROGRAM [ARG...]
 
-    /usr/bin/python3 -I -S /opt/fprime/launcher.py ...
+The Python port of fprime-sandbox (D14), with the same contract; fprime-sandbox/src/main.rs explains the
+mechanisms (exec, rlimits, capabilities, supplementary groups). The service will start it as a job's
+leased uid/gid from /opt/fprime/launcher.py. -I ignores PYTHON* variables, the user site directory and
+the script's directory; -S skips `site`. So only the image's standard library is imported, whatever the
+job's environment or cwd holds.
 
--I ignores PYTHON* variables, the user site directory and the script's directory; -S skips `site`. So
-only the image's standard library is imported, whatever the job's environment or cwd holds.
+It refuses to run as root (any uid or gid 0), with supplementary groups, with effective or permitted
+capabilities or without no_new_privs, which the Compose policy sets (`no-new-privileges:true`). With
+no_new_privs, exec never grants privileges (no setuid binaries, no file capabilities), so these checks
+stay true for everything the job starts. It sets RLIMIT_CORE to 0 and RLIMIT_NPROC to N (default 4096),
+soft and hard, and leaves the file-size limit alone. It then execs PROGRAM, an absolute path, with ARGs,
+the environment it was started with and the inherited descriptors, keeping its pid and process group.
 
-So far this file holds the privilege checks only. fprime-sandbox/src/main.rs explains the mechanisms
-(uids, supplementary groups, capabilities). One addition: the job must inherit no_new_privs, which the
-Compose policy sets (`no-new-privileges:true`). With it, exec never grants privileges (no setuid binaries,
-no file capabilities), so the checks below stay true for everything the job starts.
+Python changes two things at startup that a job must not inherit, so this undoes them before exec: it
+ignores SIGPIPE and SIGXFSZ (ignored signals survive exec), and in the C locale it adds LC_CTYPE=C.UTF-8
+to its environment (PEP 538; no flag that -I honors turns that off). So PROGRAM gets default signal
+handling and the environment from /proc/self/environ, the one this process was started with.
+
+Exit status: PROGRAM's own once exec'd. Otherwise 125 if the launcher refused or a setup step failed
+(PROGRAM never ran), 126 if PROGRAM can't be executed, 127 if it doesn't exist. Diagnostics go to stderr.
 
 Enforcement raises Refused, never `assert`: python3 -O would strip asserts.
 """
 import os
 import re
+import resource
+import signal
 import sys
 
 STATUS = '/proc/self/status'
+DEFAULT_MAX_PROCESSES = 4096  # rustc and Cargo run many threads; this stops fork loops, not builds
 
 
 class Refused(Exception):
@@ -66,3 +80,72 @@ def check_process():
     except (OSError, ValueError) as e:
         raise Refused(f'reading {STATUS}: {e}') from None
     check_status(status, os.getgid())
+
+
+def parse(argv):
+    """Returns (max_processes, program, args) from the arguments after the script name."""
+    max_processes = DEFAULT_MAX_PROCESSES
+    argv = iter(argv)
+    while (arg := next(argv, None)) != '--':
+        if arg is None:
+            raise Refused('expected -- PROGRAM')
+        if arg != '--max-processes':
+            raise Refused(f'unknown option {arg!r}')
+        value = next(argv, '')
+        if not re.fullmatch('[0-9]+', value) or int(value) == 0:
+            raise Refused('--max-processes needs a positive integer')
+        max_processes = int(value)
+    program = next(argv, None)
+    if program is None:
+        raise Refused('expected PROGRAM after --')
+    if not program.startswith('/'):
+        raise Refused('PROGRAM must be an absolute path')
+    return max_processes, program, list(argv)
+
+
+def set_limit(name, resource_id, value):
+    """Sets the soft and hard value, so the job can't raise it."""
+    try:
+        resource.setrlimit(resource_id, (value, value))
+    except (OSError, ValueError, OverflowError) as e:
+        raise Refused(f'setting {name} to {value}: {e}') from None
+
+
+def original_environ():
+    """The environment this process was started with, before Python's locale coercion changed it."""
+    try:
+        with open('/proc/self/environ', 'rb') as f:
+            entries = f.read().split(b'\0')
+    except OSError as e:
+        raise Refused(f'reading /proc/self/environ: {e}') from None
+    return dict(entry.partition(b'=')[::2] for entry in entries if entry.find(b'=') > 0)
+
+
+def main(argv):
+    try:
+        max_processes, program, args = parse(argv)
+        check_process()
+        env = original_environ()
+        set_limit('RLIMIT_CORE', resource.RLIMIT_CORE, 0)
+        set_limit('RLIMIT_NPROC', resource.RLIMIT_NPROC, max_processes)
+        signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+        signal.signal(signal.SIGXFSZ, signal.SIG_DFL)
+    except Refused as e:
+        print(f'launcher.py: {e}', file=sys.stderr)
+        return 125
+    try:
+        os.execve(program, [program, *args], env)
+    except FileNotFoundError as e:
+        print(f'launcher.py: executing {program!r}: {e}', file=sys.stderr)
+        return 127
+    except OSError as e:
+        print(f'launcher.py: executing {program!r}: {e}', file=sys.stderr)
+        return 126
+
+
+if __name__ == '__main__':
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except Exception as e:  # a bug, not a refusal: still exit 125, since PROGRAM never ran
+        print(f'launcher.py: {e!r}', file=sys.stderr)
+        sys.exit(125)

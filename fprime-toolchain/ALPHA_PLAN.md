@@ -8,7 +8,7 @@ each reviewed in 10–30 minutes. Each commit leaves the build and tests green.
 decisions or findings, and set "Next up". It is the hand-off between work sessions. This file is for the
 alpha branches only; remove it before anything merges to `develop`.
 
-**Next up:** 2.8c. 2.8b (privilege checks in `launcher/launcher.py`) done 2026-12-16.
+**Next up:** 2.8d. 2.8c (`launcher/launcher.py` limits and exec) done 2026-12-16.
 D13 puts the build workflow in Python. D14 proposes a standard-library Python launcher and
 Docker's default seccomp profile for the alpha. The launcher language and the network policy
 are independent decisions. Keep the reviewed 2.7 binary until the replacement passes 2.12b.
@@ -299,14 +299,26 @@ D13 proposes the worker pipe contract.
     would take `0x0`, `+0`, `0_0`). Checked in the toolchain image (Python 3.11.2): 5 tests pass as
     65534 with `no-new-privileges`, also under `-O`, and as root (refuses `root`); without
     `no-new-privileges` `check_process` refuses, and `--user 65534:0` refuses as root.
-- [ ] **2.8c. Port limits and exec behavior** (20–30 min)
-  - [ ] Preserve the 2.7 argv contract, absolute executable, positive process limit (4096
+- [x] **2.8c. Port limits and exec behavior** (20–30 min)
+  - [x] Preserve the 2.7 argv contract, absolute executable, positive process limit (4096
         default), soft and hard core limit zero and soft and hard process limits equal.
         Leave file size unchanged. Apply with `resource.setrlimit` before running any tool.
-  - [ ] Use `os.execv` with a fixed executable and explicit argv. Keep PID and process group.
+  - [x] Use `os.execv` with a fixed executable and explicit argv. Keep PID and process group.
         Test signal behavior including SIGPIPE, argument boundaries and tool exit status.
         Keep launcher diagnostics on stderr. Preserve 125 for refusal or setup failure,
         126 for an unexecutable program and 127 for a missing one. Test failed limits too.
+  - Done: `launcher.py` gained `parse`, `set_limit`, `original_environ` and `main`; `test_launcher.py`
+    ports all 7 cases of `fprime-sandbox/tests/launcher.rs` plus pid/process group, environment and
+    signal tests (15 tests). Two Python startup side effects a job would otherwise inherit, both found
+    here: Python ignores SIGPIPE and SIGXFSZ (ignored signals survive exec), and in the C locale it adds
+    `LC_CTYPE=C.UTF-8` to its environment (PEP 538; checked, no `-I`-compatible flag stops it, `-X utf8`
+    doesn't). So the launcher resets both signals to default and uses `os.execve` with the environment
+    from `/proc/self/environ` (the one it was started with) rather than `os.execv`. Removing either fix
+    fails its test. Also stricter than 2.7: `--max-processes` must be plain digits (`+1` refuses), an
+    over-large value refuses (125), and any unexpected exception before exec exits 125, not Python's 1.
+    Diagnostics are prefixed `launcher.py: `. Checked in the toolchain image with
+    `no-new-privileges`: 15 pass as root (launcher run as 65534, refusals as root, gid 0, group 100),
+    also under `-O`; 13 pass and 2 skip as 65534.
 - [ ] **2.8d. Compare both launchers in Linux CI** (15–25 min)
   - [ ] Use the 2.7 integration cases against both launchers under `no-new-privileges`.
         Run the root, gid 0 and extra-group refusals as root in a disposable test container.

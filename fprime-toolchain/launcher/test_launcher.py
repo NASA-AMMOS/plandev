@@ -10,6 +10,7 @@ another user they still pass and skip those. The launcher needs no-new-privilege
 import os
 import signal
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -68,7 +69,11 @@ class CheckProcess(unittest.TestCase):
             check_process()
 
 
-LAUNCHER = ['/usr/bin/python3', '-I', '-S', os.path.abspath('launcher.py')]
+# -I ignores PYTHONOPTIMIZE, so pass the test runner's -O explicitly to the launcher.
+LAUNCHER = ['/usr/bin/python3', '-I', '-S']
+if sys.flags.optimize:
+    LAUNCHER.append('-O')
+LAUNCHER.append(os.path.abspath('launcher.py'))
 NOBODY = 65534
 ROOT = os.geteuid() == 0
 AS_NOBODY = {'user': NOBODY, 'group': NOBODY, 'extra_groups': []} if ROOT else {}
@@ -152,8 +157,12 @@ class Launcher(unittest.TestCase):
         self.assertEqual((code, out), (0, b'PATH=/usr/bin:/bin\nA=x=y\n'))
 
     def test_restores_default_signal_handling(self):
-        code, out, _ = launch(['--', '/bin/grep', '^SigIgn', '/proc/self/status'])
-        self.assertEqual((code, out), (0, b'SigIgn:\t0000000000000000\n'))
+        code, out, err = launch(['--', '/bin/grep', '^SigIgn', '/proc/self/status'])
+        self.assertEqual(code, 0, err)
+        # The caller may already ignore unrelated signals.
+        ignored = int(out.split()[1], 16)
+        for sig in (signal.SIGPIPE, signal.SIGXFSZ):
+            self.assertEqual(ignored & (1 << (sig - 1)), 0, sig.name)
         # A job writing to a closed pipe dies of SIGPIPE, as from a shell, instead of looping on EPIPE.
         p = subprocess.Popen(LAUNCHER + ['--', '/usr/bin/yes'], stdout=subprocess.PIPE,
                              **AS_NOBODY)

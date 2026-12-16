@@ -9,9 +9,9 @@ decisions or findings, and set "Next up". It is the hand-off between work sessio
 alpha branches only; remove it before anything merges to `develop`.
 
 **Next up:** 2.9. 2.8d done and the Rust launcher retired (2.12c) 2026-12-16.
-D13 puts the build workflow in Python. D14 proposes a standard-library Python launcher and
+D13 puts the build workflow in Python. D14 uses a standard-library Python launcher and
 Docker's default seccomp profile for the alpha. The launcher language and the network policy
-are independent decisions. Keep the reviewed 2.7 binary until the replacement passes 2.12b.
+are independent decisions. The Compose smoke test in 2.12b is still required.
 
 ## Repositories and branches
 
@@ -318,12 +318,13 @@ D13 proposes the worker pipe contract.
     over-large value refuses (125), and any unexpected exception before exec exits 125, not Python's 1.
     Diagnostics are prefixed `launcher.py: `. Checked in the toolchain image with
     `no-new-privileges`: 15 pass as root (launcher run as 65534, refusals as root, gid 0, group 100),
-    also under `-O`; 13 pass and 2 skip as 65534.
-- [x] **2.8d. Compare both launchers in Linux CI** (15–25 min)
+    also under `-O` (which then reached only the in-process checks: `-I` ignores `PYTHONOPTIMIZE`;
+    the tests now pass `-O` to the launcher too); 13 pass and 2 skip as 65534.
+- [x] **2.8d. Compare both launchers on Linux and run Python in CI** (15–25 min)
   - [x] Use the 2.7 integration cases against both launchers under `no-new-privileges`.
         Run the root, gid 0 and extra-group refusals as root in a disposable test container.
         Check that refusals never start the target. Verify Python also refuses a missing
-        no-new-privileges flag using a status fixture. Keep both test paths until 2.12c.
+        no-new-privileges flag using a status fixture.
   - [x] Run `/usr/bin/python3 -I -S` from a trusted cwd. Check with a harmless shadow module
         and a sentinel in `PYTHONPATH` that neither can affect startup.
   - Done: `test_launcher.py`'s Launcher cases ran against both launchers (via a `$LAUNCHER`
@@ -336,7 +337,7 @@ D13 proposes the worker pipe contract.
     `PYTHONPATH`, plus `PYTHONHOME`, `PYTHONSTARTUP`, `PYTHONUSERBASE`, `PYTHONINSPECT`: the launcher still
     runs `/bin/echo` cleanly; without `-I -S` it fails (checked). Locally, in that image with the checkout
     chowned to 1001 as on a runner: all 16 pass.
-    The workflow itself hasn't run on GitHub yet (nothing pushed).
+    [Python launcher CI passed on 67e29a8e](https://github.com/NASA-AMMOS/plandev/actions/runs/49885135379/job/153730941997).
 - [ ] **2.9. Lease a uid/gid and create private scratch** (20–30 min)
   - [ ] Lease a distinct non-root pair from a local pool per Init, Build or later LSP session.
         Create a private job directory under a supervisor-owned parent. Set mode 0700 before
@@ -423,15 +424,14 @@ D13 proposes the worker pipe contract.
         Record peak memory, processes, elapsed time and scratch use. Repeat with the real
         worker at 2.23 and both endpoints at 2.27.
 - [x] **2.12c. Retire the Rust reference launcher** (10–15 min; done early, in 2.8d, 2026-12-16)
-  - [x] After parity and image tests pass, remove only the 2.7 crate and its obsolete CI
+  - [x] After comparing both launchers, remove only the 2.7 crate and its obsolete CI
         wiring. Retain Python tests, including the root-only cases. Check required CI job
         names before renaming checks. Keep the native Rust toolchain for sequence builds.
-  - [ ] Rebuild and rerun 2.12b. If parity fails, keep the reference implementation and
-        resolve the discrepancy before removing it.
+  - If 2.12b reveals a discrepancy, compare against the Rust reference at `226b2364f`.
   - Done in 2.8d, before the image tests, on review: parity was shown there, the image never shipped
     the Rust launcher, and every Rust test has a Python counterpart. Removed `fprime-sandbox/` and its
     `.dockerignore` line; the CI job runs only the Python tests. `develop` has no `fprime-sandbox-tests`
-    job, so no required check changes. The 2.12b rerun item stays open for 2.12b itself.
+    job, so no required check changes. Image verification remains open in 2.12b.
 
 ### Workspace access and build inputs
 

@@ -8,7 +8,7 @@ each reviewed in 10–30 minutes. Each commit leaves the build and tests green.
 decisions or findings, and set "Next up". It is the hand-off between work sessions. This file is for the
 alpha branches only; remove it before anything merges to `develop`.
 
-**Next up:** 2.9. 2.8d done and the Rust launcher retired (2.12c) 2026-12-16.
+**Next up:** 2.10a. 2.9 (uid/gid leases and job directories) done 2026-12-16.
 D13 puts the build workflow in Python. D14 uses a standard-library Python launcher and
 Docker's default seccomp profile for the alpha. The launcher language and the network policy
 are independent decisions. The Compose smoke test in 2.12b is still required.
@@ -338,15 +338,15 @@ D13 proposes the worker pipe contract.
     runs `/bin/echo` cleanly; without `-I -S` it fails (checked). Locally, in that image with the checkout
     chowned to 1001 as on a runner: all 16 pass.
     [Python launcher CI passed on 67e29a8e](https://github.com/NASA-AMMOS/plandev/actions/runs/49885135379/job/153730941997).
-- [ ] **2.9. Lease a uid/gid and create private scratch** (20–30 min)
-  - [ ] Lease a distinct non-root pair from a local pool per Init, Build or later LSP session.
+- [x] **2.9. Lease a uid/gid and create private scratch** (20–30 min)
+  - [x] Lease a distinct non-root pair from a local pool per Init, Build or later LSP session.
         Create a private job directory under a supervisor-owned parent. Set mode 0700 before
         assigning ownership. Node creates only the top directory. The job creates its private
         home and temp directories before starting tools. Python also creates source, target
         and output directories for Build. No second lease or handoff between Git and Cargo.
         Keep the supervisor-owned parent traversable by job uids (0711, as 2.28's `/scratch` is) and
         each job directory 0700. Node can't use a job directory as `spawn`'s cwd (see 2.10a).
-  - [ ] Test simultaneous leases for the same caller, pool exhaustion, abort and restart.
+  - [x] Test simultaneous leases for the same caller, pool exhaustion, abort and restart.
         Never share an active lease. Return a busy error if none is available. Reuse an id only
         after D1 cleanup. Keep uncertain leases unavailable, including after a Node restart.
   - Decide here: how a restart reaches a clean slate. With `init: true` a Node exit ends the
@@ -356,6 +356,22 @@ D13 proposes the worker pipe contract.
     2.28 now provisions the tmpfs (`/scratch`, root-owned 0711, exec, 4g default), so take that unless
     review says otherwise. Checked there: Node can create and chown job dirs, can't read or remove them;
     the job uid empties its own. Size the container memory limit for scratch plus processes.
+    Decided: the tmpfs. A restart is a new container, so a new empty `/scratch` and a new pool.
+  - Done: `service/src/lease.ts` (`LeasePool`, `Busy`). `LeasePool.open({ parent, first, count })` requires
+    an absolute parent that is a 0711 directory owned by Node, ids in 1–65533 (uid = gid = id), and
+    quarantines any id that already has an entry in the parent (the restart case, belt and braces on
+    tmpfs). `acquire()` takes the next free id (released ids go to the back), `mkdir <parent>/<id>`
+    0700, `chmod` 0700 (umask), then `chown id:id`; an existing directory quarantines that id and moves
+    on; a failed chown removes the still-empty directory and frees the id; none free throws `Busy`.
+    `release(lease)` is for after 2.11b's cleanup: Node `rmdir`s the empty directory and frees the id;
+    if that fails (left non-empty, gone) the id is quarantined. `quarantine(lease)` for uncertain
+    cleanup. Quarantine lasts for the process. An aborted job keeps its lease until release.
+    `BUSY` (503) added to `ERROR_CODES` and mapped in `server.ts`. The job's home, temp and Build
+    directories are the worker's (2.10b, 2.20, 2.23). Not wired into `main.ts` yet: 2.10b creates the
+    pool (`/scratch`, range and size from env then). `test/lease.test.ts` (9 tests): as a normal user
+    with a stub chown, and as root under D1's capabilities and `no-new-privileges` in
+    `node:24.18.0-bookworm-slim` (real chown; owner and gid checked; Node gets `EACCES` writing into a
+    handed-over directory). New CI step in `fprime-toolchain-service-tests` runs the latter. 33 pass.
 - [ ] **2.10a. Enter scratch after dropping privileges** (`launcher.py`, 10–15 min)
   - [ ] Add `--cwd /abs/DIR` to the launcher (absolute only). It changes directory after the
         privilege checks, as the job uid, and fails closed (125) on error. Why: libuv `chdir`s

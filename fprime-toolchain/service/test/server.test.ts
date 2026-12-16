@@ -3,6 +3,7 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { describe, it } from "node:test";
 import request from "supertest";
+import { Busy } from "../src/lease.ts";
 import { createApp, type JsonHandler, parsePort } from "../src/server.ts";
 
 describe("app", () => {
@@ -44,6 +45,13 @@ describe("JSON routes", () => {
     assert.deepEqual(res.body, { echo: { a: [1, "x"] } });
   });
 
+
+  it("answers 503 BUSY when no job identity is free", async () => {
+    const busy = createApp({ build: async () => { throw new Busy("no job identity is free; retry later"); } });
+    const res = await request(busy).post("/build").send({});
+    assert.equal(res.status, 503);
+    assert.equal(res.body.error, "BUSY");
+  });
 
   it("rejects invalid JSON without echoing or logging it", async (t) => {
     const log = t.mock.method(console, "error", () => {});

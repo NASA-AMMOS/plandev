@@ -1,4 +1,5 @@
 import express from "express";
+import { Busy } from "./lease.ts";
 import { errorBody, type ErrorBody, InvalidRequest } from "./payloads.ts";
 
 /**
@@ -91,6 +92,7 @@ function deadline(ms: number): express.RequestHandler {
  */
 function toErrorResponse(err: unknown): [number, ErrorBody] {
   if (err instanceof InvalidRequest) return [400, errorBody("INVALID_REQUEST", err.message)];
+  if (err instanceof Busy) return [503, errorBody("BUSY", err.message)];
   const e = err as { type?: unknown; status?: unknown };
   // body-parser's 4xx errors. On an oversized body it reads the rest off and discards it first.
   // ponytail: an endless chunked upload holds the connection until the deadline; close at the limit if that matters.

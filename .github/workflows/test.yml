@@ -115,6 +115,13 @@ jobs:
         run: npm run build
       - name: Run Tests
         run: npm --silent run test
+      - name: Run Lease Tests as Root
+        # As Node runs in Compose (D1): root with only these four capabilities, so the real chown runs and
+        # Node is shown unable to write into a job's directory. The image is the service stage's Node base.
+        run: >-
+          docker run --rm --user 0:0 --read-only --cap-drop ALL --cap-add SETUID --cap-add SETGID
+          --cap-add CHOWN --cap-add KILL --security-opt no-new-privileges:true --tmpfs /tmp:mode=1777
+          -v "$PWD":/svc:ro -w /svc node:24.18.0-bookworm-slim node --test test/lease.test.ts
       - name: Upload Test Results
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

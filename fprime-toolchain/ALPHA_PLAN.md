@@ -251,6 +251,8 @@ accepted the verified artifact. Compilation and verification alone are insuffici
   - [ ] Lease a distinct non-root pair from a local pool per Init, Build or later LSP session.
         Create a private job directory under a supervisor-owned parent. Set mode 0700 before
         assigning ownership. Create the home, temp, source, target and output inside as the job.
+        Keep the supervisor-owned parent traversable by job uids (0711, as 2.28's `/scratch` is) and
+        each job directory 0700. Node can't use a job directory as `spawn`'s cwd (see 2.10).
   - [ ] Test simultaneous leases for the same caller, pool exhaustion, abort and restart.
         Never share an active lease. Return a busy error if none is available. Reuse an id only
         after D1 cleanup. Keep uncertain leases unavailable, including after a Node restart.
@@ -263,12 +265,18 @@ accepted the verified artifact. Compilation and verification alone are insuffici
     the job uid empties its own. Size the container memory limit for scratch plus processes.
 - [ ] **2.10. Run a fixed command as the assigned uid** (20–30 min)
   - [ ] Add a Node runner using `spawn` with an absolute launcher path, argv array, uid/gid,
-        detached process group, explicit cwd and an environment allowlist. Set private `HOME`,
+        detached process group, a fixed trusted cwd (e.g. `/`) and an environment allowlist. Set private `HOME`,
         `TMPDIR`, Cargo paths and offline mode. Use a closed list of commands.
         Use this runner for filesystem work inside user directories, including copy-out.
         From 2.28's run: `HOME`, `TMPDIR` and `CARGO_TARGET_DIR` must be in the job dir (`/` is
         read-only, `/tmp` is noexec and 64m). `CARGO_HOME` can stay `/usr/local/cargo`: offline
         vendored builds never write to it.
+  - [ ] Add `--cwd /abs/DIR` to the launcher (absolute only). It changes directory after the
+        privilege checks, as the job uid, and fails closed (125) on error. Why: libuv `chdir`s
+        before `setuid`, so as root without `DAC_OVERRIDE`/`DAC_READ_SEARCH` a 0700 job directory
+        as `spawn`'s cwd fails with EACCES.
+  - [ ] Test the real Node → launcher → child chain under D1's Compose capabilities and check the
+        child's working directory.
   - [ ] Inspect a launched child and grandchild. Check the leased uid/gid, no supplementary
         groups, zero effective capabilities, expected cwd, only intended descriptors and no
         sentinel secret. Test argv boundaries, spawn failure, non-zero exit and both streams.

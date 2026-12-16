@@ -8,7 +8,7 @@ each reviewed in 10–30 minutes. Each commit leaves the build and tests green.
 decisions or findings, and set "Next up". It is the hand-off between work sessions. This file is for the
 alpha branches only; remove it before anything merges to `develop`.
 
-**Next up:** 2.10b. 2.10a (launcher `--cwd`) built 2026-12-16, uncommitted.
+**Next up:** 2.11a. 2.10b (`spawnJob`) built 2026-12-16, uncommitted.
 D13 puts the build workflow in Python. D14 uses a standard-library Python launcher and
 Docker's default seccomp profile for the alpha. The launcher language and the network policy
 are independent decisions. The Compose smoke test in 2.12b is still required.
@@ -367,8 +367,8 @@ D13 proposes the worker pipe contract.
     if that fails (left non-empty, gone) the id is quarantined. `quarantine(lease)` for uncertain
     cleanup. Quarantine lasts for the process. An aborted job keeps its lease until release.
     `BUSY` (503) added to `ERROR_CODES` and mapped in `server.ts`. The job's home, temp and Build
-    directories are the worker's (2.10b, 2.20, 2.23). Not wired into `main.ts` yet: 2.10b creates the
-    pool (`/scratch`, range and size from env then). `test/lease.test.ts` (9 tests): as a normal user
+    directories are the worker's (2.10b, 2.20, 2.23). Not wired into `main.ts` yet: the first route to
+    use it (2.21) creates the pool (`/scratch`, range and size from env then). `test/lease.test.ts` (9 tests): as a normal user
     with a stub chown, and as root under D1's capabilities and `no-new-privileges` in
     `node:24.18.0-bookworm-slim` (real chown; owner and gid checked; Node gets `EACCES` writing into a
     handed-over directory). New CI step in `fprime-toolchain-service-tests` runs the latter. 33 pass.
@@ -389,22 +389,47 @@ D13 proposes the worker pipe contract.
     cases run without `--cwd`. In `rust:1.100.0-bookworm` with `no-new-privileges`: 17 pass as root,
     also under `-O`; 15 pass and 2 skip as 65534. Not reproduced here: the libuv `EACCES` itself
     (the test container's root has `DAC_OVERRIDE`); 2.10b's D1-capability test covers that path.
-- [ ] **2.10b. Spawn one job entry point** (`service/`, 20–30 min)
-  - [ ] Spawn `/usr/bin/python3 -I -S /opt/fprime/launcher.py` with an argv array, leased
+- [x] **2.10b. Spawn one job entry point** (`service/`, 20–30 min)
+  - [x] Spawn `/usr/bin/python3 -I -S /opt/fprime/launcher.py` with an argv array, leased
         uid/gid, detached process group, trusted spawn cwd `/` and `--cwd <job-dir>`.
         Pass `/usr/bin/python3 -I -S` explicitly for Python targets too. Allow only fixed image entry
         points for Init, Build and cleanup. Add rust-analyzer in M3. No Node commands for Git,
         archive extraction, cache copy, Cargo, verification or Build artifact collection.
-  - [ ] Allowlist the environment. Set private `HOME`, `TMPDIR` and `CARGO_TARGET_DIR` under
+  - [x] Allowlist the environment. Set private `HOME`, `TMPDIR` and `CARGO_TARGET_DIR` under
         the job directory and force offline mode. Keep `CARGO_HOME=/usr/local/cargo` for
         vendored crates. Pass only the required pipes. Use `shell: false`. Keep the executable,
         Python imports and tool search path independent of workspace and scratch contents.
-  - [ ] Test Node → launcher → Python fixture → child under D1's Compose capabilities.
+  - [x] Test Node → launcher → Python fixture → child under D1's Compose capabilities.
         Before 2.12a, mount the trusted test scripts read-only in a test-only override.
         Assert the worker starts in its 0700 directory and its child stays in the group.
-  - [ ] Check the leased ids, no extra groups beyond 2.7's allowance, both capability
+  - [x] Check the leased ids, no extra groups beyond 2.7's allowance, both capability
         masks, inherited 2.8a flags, cwd, only intended descriptors and no sentinel secret.
         Test argv boundaries, spawn failure, non-zero exit and both streams.
+  - Done: `service/src/job.ts`. `spawnJob(lease, "init" | "build", args)` runs
+    `/usr/bin/python3 -I -S /opt/fprime/launcher.py --cwd <dir> -- /usr/bin/python3 -I -S <entry> ARGS`
+    as `lease.id:lease.id`, `detached` (new session and group), cwd `/`, `shell: false`, three pipes.
+    `ENTRY_POINTS` holds the two image scripts; the cleanup helper joins in 2.11b (it doesn't exist yet).
+    The only override is a tests-only `script`. Environment, nothing of Node's: the rust image's `PATH`,
+    `RUSTUP_HOME` (rustup's proxies need it) and `CARGO_HOME`, `CARGO_NET_OFFLINE=true`, and `HOME`,
+    `TMPDIR`, `CARGO_TARGET_DIR` as `home`, `tmp`, `target` under the job directory (the worker creates
+    them). It resolves on the child's `spawn` event and rejects on a failed start: Node throws some spawn
+    errors (EPERM) and emits others (ENOENT, EAGAIN), so callers get one path. Pipes, deadlines and
+    cleanup are 2.11a/b's.
+    `test/job.test.ts` with `test/fixtures/probe.py` (reports itself and a child it starts). In the CI
+    step, renamed "Run Lease and Job Tests as Root": `rust:1.100.0-bookworm` (the image's Python) with the
+    `node:24.18.0-bookworm-slim` binary copied in, as the `service` stage does, and the launcher mounted
+    read-only at `/opt/fprime/launcher.py`, D1 caps, `no-new-privileges`. Checked: argv with empty,
+    spaced, `--`, `-x`, newline and non-ASCII args; resuid/resgid all the lease; `Groups` empty;
+    `CapEff`/`CapPrm` 0, `NoNewPrivs` 1, `Seccomp` 2; cwd the 0700 job directory owned by the lease;
+    fds exactly 0–2 while Node holds a listener and an open file; environment exactly the allowlist with
+    a sentinel set in Node's; worker pid = Node's child pid = its pgid and sid (exec in place); the
+    child keeps the group, ids and flags. Exit 3 with both streams. Spawning `/bin/true` with the job
+    directory as `cwd` fails `EACCES` (2.10a's libuv case, now reproduced under D1). Spawn failure: as
+    non-root (the fast job), `EPERM`. Each of these fails if removed: `detached`, the env allowlist (Node's
+    env merged in), a fourth pipe, `--cwd`. 12 pass in the container; in the fast job 34 pass (the
+    container suite skips), also as 65534 in the Node image; `actionlint` clean.
+  - Deferred: creating the `LeasePool` in `main.ts` (2.9's note) moves to 2.21. Nothing uses it before a
+    route does, and opening it fails outside Compose (no `/scratch`), e.g. `npm start` or a plain `docker run`.
 - [ ] **2.11a. Cap output and stop cancelled processes** (20–30 min)
   - [ ] Drain both pipes concurrently. For Build, cap machine-readable stdout separately from
         stderr logs (D13). Truncate logs with a marker and keep draining. Reject oversized or

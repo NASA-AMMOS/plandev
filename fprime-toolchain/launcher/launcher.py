@@ -2,9 +2,8 @@
 
     /usr/bin/python3 -I -S launcher.py [--max-processes N] -- PROGRAM [ARG...]
 
-The Python port of fprime-sandbox (D14), with the same contract; fprime-sandbox/src/main.rs explains the
-mechanisms (exec, rlimits, capabilities, supplementary groups). The service will start it as a job's
-leased uid/gid from /opt/fprime/launcher.py. -I ignores PYTHON* variables, the user site directory and
+It replaced 2.7's Rust launcher, fprime-sandbox (D14). The service will start it as a job's leased
+uid/gid from /opt/fprime/launcher.py. -I ignores PYTHON* variables, the user site directory and
 the script's directory; -S skips `site`. So only the image's standard library is imported, whatever the
 job's environment or cwd holds.
 
@@ -24,6 +23,24 @@ Exit status: PROGRAM's own once exec'd. Otherwise 125 if the launcher refused or
 (PROGRAM never ran), 126 if PROGRAM can't be executed, 127 if it doesn't exist. Diagnostics go to stderr.
 
 Enforcement raises Refused, never `assert`: python3 -O would strip asserts.
+
+Background for readers new to these Linux mechanisms:
+
+- exec replaces the running program with another in the same process: same pid, user and open files.
+  Resource limits set before exec stay in force for the new program and everything it starts, so the
+  launcher restricts itself and then becomes the job. No parent stays behind, and the job's exit status
+  is the launcher's.
+- Resource limits (`man setrlimit`) have a soft value, the one enforced, and a hard value, the most the
+  soft value may be raised to. An unprivileged process can lower either but never raise the hard one, so
+  setting both to one value makes it permanent for the job. RLIMIT_NPROC counts every process and thread
+  the job's uid owns; RLIMIT_CORE 0 keeps a crashing compiler from dumping memory into scratch.
+- Capabilities (`man capabilities`) split root's powers into separate privileges. The effective set is
+  what the kernel checks now; the permitted set is what the process can make effective. Both must be
+  empty.
+- Supplementary groups are extra group ids a process holds besides its gid, each granting that group's
+  file permissions. A job must hold none, so only its leased gid applies.
+- Every process has real, effective and saved user and group ids. A non-root process can switch back to
+  its saved id, so all three must be non-zero.
 """
 import os
 import re

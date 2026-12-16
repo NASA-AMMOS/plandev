@@ -123,18 +123,21 @@ jobs:
           path: |
             **/fprime-toolchain/service/fprime-toolchain-service-test-report.log
 
-  fprime-sandbox-tests:
+  fprime-launcher-tests:
     runs-on: ubuntu-latest
-    # The toolchain image's Rust, as root: the tests run the launcher as nobody and check it refuses root.
-    container: rust:1.100.0-bookworm
+    # The toolchain image's base, for its /usr/bin/python3. As root in a disposable container: the tests run
+    # the launcher as nobody and check it refuses root. no-new-privileges as in the Compose policy.
+    container:
+      image: rust:1.100.0-bookworm
+      options: --security-opt no-new-privileges
     defaults:
       run:
-        working-directory: ./fprime-toolchain/fprime-sandbox
+        working-directory: ./fprime-toolchain/launcher
     steps:
       - name: Checkout Repo
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
       - name: Run Tests
-        run: cargo test --locked
+        run: /usr/bin/python3 -B -m unittest -v
 
   db-tests:
     runs-on: ubuntu-latest

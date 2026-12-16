@@ -3,13 +3,14 @@
     docker run --rm -v "$PWD:/l:ro" -w /l --user 0:0 --security-opt no-new-privileges \
       <toolchain image> /usr/bin/python3 -B -m unittest -v
 
-The Launcher tests port fprime-sandbox/tests/launcher.rs. As root they start the launcher as nobody, as
+The Launcher tests started as 2.7's Rust launcher tests. As root they start the launcher as nobody, as
 the service will start it as a leased uid, and also check the root, gid 0 and extra-group refusals. As
 another user they still pass and skip those. The launcher needs no-new-privileges either way.
 """
 import os
 import signal
 import subprocess
+import tempfile
 import unittest
 
 from launcher import Refused, check_process, check_status
@@ -116,11 +117,11 @@ class Launcher(unittest.TestCase):
             ['--max-processes'],  # option without a value
             ['--max-processes', '0', '--', '/bin/echo', 'ran'],  # zero
             ['--max-processes', '-1', '--', '/bin/echo', 'ran'],  # negative
-            ['--max-processes', '+1', '--', '/bin/echo', 'ran'],  # not plain digits
             ['--max-processes', 'lots', '--', '/bin/echo', 'ran'],  # not a number
             ['--max-processes', '9' * 30, '--', '/bin/echo', 'ran'],  # too big for setrlimit
             ['--max-procs', '10', '--', '/bin/echo', 'ran'],  # unknown option
             ['--', 'echo', 'ran'],  # relative PROGRAM
+            ['--max-processes', '+1', '--', '/bin/echo', 'ran'],  # not plain digits
         ]:
             with self.subTest(args):
                 code, out, err = launch(args)
@@ -173,6 +174,22 @@ class Launcher(unittest.TestCase):
         code, out, err = launch(['--', '/bin/echo', 'ran'], extra_groups=[100])
         self.assertEqual((code, out), (125, b''), err)
         self.assertIn('supplementary groups', err)
+
+
+    def test_job_controlled_paths_and_variables_cannot_affect_startup(self):
+        # Modules the launcher imports, and the hooks Python would run at startup, each exiting 99 if
+        # imported. They sit in the cwd and in PYTHONPATH; -I -S must ignore both and every PYTHON* variable.
+        with tempfile.TemporaryDirectory() as shadow:
+            os.chmod(shadow, 0o755)
+            for name in ('re', 'resource', 'signal', 'os', 'encodings', 'site', 'sitecustomize', 'usercustomize'):
+                with open(os.path.join(shadow, f'{name}.py'), 'w') as f:
+                    f.write('raise SystemExit(99)\n')
+            with open(os.path.join(shadow, 'startup.py'), 'w') as f:
+                f.write('raise SystemExit(99)\n')
+            env = {'PATH': '/usr/bin:/bin', 'PYTHONPATH': shadow, 'PYTHONSTARTUP': f'{shadow}/startup.py',
+                   'PYTHONHOME': shadow, 'PYTHONUSERBASE': shadow, 'PYTHONINSPECT': '1', 'PYTHONSAFEPATH': ''}
+            code, out, err = launch(['--', '/bin/echo', 'ran'], cwd=shadow, env=env)
+        self.assertEqual((code, out, err), (0, b'ran\n', ''))
 
 
 if __name__ == '__main__':

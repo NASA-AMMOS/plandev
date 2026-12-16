@@ -8,7 +8,7 @@ each reviewed in 10–30 minutes. Each commit leaves the build and tests green.
 decisions or findings, and set "Next up". It is the hand-off between work sessions. This file is for the
 alpha branches only; remove it before anything merges to `develop`.
 
-**Next up:** 2.8d. 2.8c (`launcher/launcher.py` limits and exec) done 2026-12-16.
+**Next up:** 2.9. 2.8d done and the Rust launcher retired (2.12c) 2026-12-16.
 D13 puts the build workflow in Python. D14 proposes a standard-library Python launcher and
 Docker's default seccomp profile for the alpha. The launcher language and the network policy
 are independent decisions. Keep the reviewed 2.7 binary until the replacement passes 2.12b.
@@ -211,7 +211,7 @@ D13 proposes the worker pipe contract.
 
 ### Subprocesses and scratch space
 
-- [x] **2.7. Add the Rust reference launcher and resource limits** (`fprime-sandbox/`, 20–25 min; reviewed)
+- [x] **2.7. Add the Rust reference launcher and resource limits** (`fprime-sandbox/`, 20–25 min; reviewed; removed in 2.8d, see 2.12c)
   - [x] Add a small Linux Rust binary and lockfile. Refuse root, supplementary groups, or effective
         or permitted capabilities.
         Disable core dumps and set a generous configurable process limit per job uid. Leave
@@ -319,13 +319,24 @@ D13 proposes the worker pipe contract.
     Diagnostics are prefixed `launcher.py: `. Checked in the toolchain image with
     `no-new-privileges`: 15 pass as root (launcher run as 65534, refusals as root, gid 0, group 100),
     also under `-O`; 13 pass and 2 skip as 65534.
-- [ ] **2.8d. Compare both launchers in Linux CI** (15–25 min)
-  - [ ] Use the 2.7 integration cases against both launchers under `no-new-privileges`.
+- [x] **2.8d. Compare both launchers in Linux CI** (15–25 min)
+  - [x] Use the 2.7 integration cases against both launchers under `no-new-privileges`.
         Run the root, gid 0 and extra-group refusals as root in a disposable test container.
         Check that refusals never start the target. Verify Python also refuses a missing
         no-new-privileges flag using a status fixture. Keep both test paths until 2.12c.
-  - [ ] Run `/usr/bin/python3 -I -S` from a trusted cwd. Check with a harmless shadow module
+  - [x] Run `/usr/bin/python3 -I -S` from a trusted cwd. Check with a harmless shadow module
         and a sentinel in `PYTHONPATH` that neither can affect startup.
+  - Done: `test_launcher.py`'s Launcher cases ran against both launchers (via a `$LAUNCHER`
+    override, since removed): the Rust one passed all 15 shared cases; only `--max-processes +1`
+    differed (Rust accepts it). Then the Rust launcher was retired here (2.12c). CI job
+    `fprime-launcher-tests` (was `fprime-sandbox-tests`) runs the Python tests in
+    `rust:1.100.0-bookworm` (the toolchain image's base, for its `/usr/bin/python3`) as root with
+    `--security-opt no-new-privileges`. Refusal cases assert empty stdout (target never ran). The missing-`NoNewPrivs` refusal is the 2.8b fixture. New startup test: `re`, `os`,
+    `signal`, `resource`, `encodings`, `site`, `sitecustomize`, `usercustomize` shadows in the cwd and in
+    `PYTHONPATH`, plus `PYTHONHOME`, `PYTHONSTARTUP`, `PYTHONUSERBASE`, `PYTHONINSPECT`: the launcher still
+    runs `/bin/echo` cleanly; without `-I -S` it fails (checked). Locally, in that image with the checkout
+    chowned to 1001 as on a runner: all 16 pass.
+    The workflow itself hasn't run on GitHub yet (nothing pushed).
 - [ ] **2.9. Lease a uid/gid and create private scratch** (20–30 min)
   - [ ] Lease a distinct non-root pair from a local pool per Init, Build or later LSP session.
         Create a private job directory under a supervisor-owned parent. Set mode 0700 before
@@ -411,12 +422,16 @@ D13 proposes the worker pipe contract.
         worker and child, private scratch, read-only mounts, limits, cancellation and cleanup.
         Record peak memory, processes, elapsed time and scratch use. Repeat with the real
         worker at 2.23 and both endpoints at 2.27.
-- [ ] **2.12c. Retire the Rust reference launcher** (10–15 min)
-  - [ ] After parity and image tests pass, remove only the 2.7 crate and its obsolete CI
+- [x] **2.12c. Retire the Rust reference launcher** (10–15 min; done early, in 2.8d, 2026-12-16)
+  - [x] After parity and image tests pass, remove only the 2.7 crate and its obsolete CI
         wiring. Retain Python tests, including the root-only cases. Check required CI job
         names before renaming checks. Keep the native Rust toolchain for sequence builds.
   - [ ] Rebuild and rerun 2.12b. If parity fails, keep the reference implementation and
         resolve the discrepancy before removing it.
+  - Done in 2.8d, before the image tests, on review: parity was shown there, the image never shipped
+    the Rust launcher, and every Rust test has a Python counterpart. Removed `fprime-sandbox/` and its
+    `.dockerignore` line; the CI job runs only the Python tests. `develop` has no `fprime-sandbox-tests`
+    job, so no required check changes. The 2.12b rerun item stays open for 2.12b itself.
 
 ### Workspace access and build inputs
 

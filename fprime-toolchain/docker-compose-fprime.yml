@@ -47,3 +47,6 @@ services:
 networks:
   fprime_toolchain:
     internal: true
+    # No host address on this network, so jobs can't reach host services bound to 0.0.0.0 (Engine 28+).
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated

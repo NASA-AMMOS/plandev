@@ -8,10 +8,10 @@ each reviewed in 10–30 minutes. Each commit leaves the build and tests green.
 decisions or findings, and set "Next up". It is the hand-off between work sessions. This file is for the
 alpha branches only; remove it before anything merges to `develop`.
 
-**Next up:** 2.8. Test 2.8 onward in the full-stack rig too (pd stack `fprime-alpha`, see 2.28). 2.4's PR check (a failing
-test fails the job) waits for the first push of the M2 branch. The M2 branch
-`feat/fprime-rust-alpha-m2-toolchain-service` is stacked on the M1 tip (`cbb046890` and earlier), so its
-PR waits for M1 to merge into `feat/fprime-rust-alpha`.
+**Next up:** 2.8b. 2.8a done and D14 accepted 2026-12-16.
+D13 puts the build workflow in Python. D14 proposes a standard-library Python launcher and
+Docker's default seccomp profile for the alpha. The launcher language and the network policy
+are independent decisions. Keep the reviewed 2.7 binary until the replacement passes 2.12b.
 
 ## Repositories and branches
 
@@ -21,7 +21,7 @@ repo only when that milestone touches the repo. Every push needs explicit approv
 
 | Repo | Baseline | Alpha branch | Milestone branches |
 |---|---|---|---|
-| plandev | `develop` `adede761f` | pushed | `…-m1-native-toolchain` (pushed, not yet merged); `…-m2-toolchain-service` (local, stacked on M1) |
+| plandev | `develop` `adede761f` | pushed | `…-m1-native-toolchain` (pushed, not yet merged); `…-m2-toolchain-service` (pushed, stacked on M1) |
 | plandev-ui | `develop` `a77c8f22` | pushed | — |
 | plandev-sequence-languages | `main` `a364c0e` | pushed | — |
 | plandev-actions | `main` `32ee0b7` (1.4.0 API, F9) | planned (no worktree yet) | M2 conditional writes (planned) |
@@ -99,6 +99,17 @@ in D10. Update this checklist with the commit and evidence after review, as in M
 D1 covers job isolation. D5 covers publication. A successful Build Action means the workspace
 accepted the verified artifact. Compilation and verification alone are insufficient.
 
+**Build ownership (D13).** One `POST /build` gets one lease, one scratch tree and one
+launcher invocation for the build. Node validates the request and workspace location,
+supervises the process group, validates the result and owns cleanup. The launcher checks
+the job identity, applies limits and execs `fprime-project-build`. The worker runs Git,
+prepares the snapshot and target, builds and verifies. Each tool inherits the job restrictions.
+A cleanup helper may still run separately. Init and M3 rust-analyzer use their own entry points.
+
+Keep the 2.5 HTTP contract and D5 publication rules. The Build Action still owns the token,
+output path and write precondition. Node never opens job files as root. D1 traces a request.
+D13 proposes the worker pipe contract.
+
 ### Review before service code
 
 - [x] **2.1. Record the isolation walkthrough** (design agreed 2026-12-14, D1 below)
@@ -107,7 +118,7 @@ accepted the verified artifact. Compilation and verification alone are insuffici
         code as untrusted. Prioritize integrity and allow compute-intensive builds.
   - [x] Choose a restricted container-root Node supervisor and one ephemeral uid/gid per job
         or LSP session. Record the four capabilities, remaining risks and post-alpha work.
-        Implementation and runtime verification remain open in 2.7–2.12 and 2.28.
+        Implementation and runtime verification remain open in 2.7–2.12c and 2.28.
 - [x] **2.2. Agree on workspace and publication semantics** (design agreed 2026-12-14)
   - [x] Build from one pinned commit (D4). Later source saves and unrelated workspace edits
         do not invalidate the snapshot or block publication. Record the source commit.
@@ -115,7 +126,7 @@ accepted the verified artifact. Compilation and verification alone are insuffici
         (D5). A publication conflict fails the Action (D6). No automatic retry or force-write.
         Multiple successful writes are acceptable if the original content ETag still matches.
   - [x] Retain the Init partial-failure behavior in 2.35. Keep M2 HTTP internal to the
-        trusted Action server. Implementation and tests remain in the steps below.
+        trusted Action server. D14 revisits which local processes can also connect.
 
 ### Service and request contracts
 
@@ -130,7 +141,7 @@ accepted the verified artifact. Compilation and verification alone are insuffici
         and `parsePort` (default, bounds, `0`, `65536`, `1e3`, `0x50`, whitespace). Manual: `npm start`
         answers `/health` and exits 0 on SIGTERM; `PORT=abc` exits 1.
   - Decided: Node 24's built-in type stripping, with `tsc` as a type-check only (`noEmit`,
-    `erasableSyntaxOnly`, so an `enum` fails the build). No loader, no build output; the image in 2.12
+    `erasableSyntaxOnly`, so an `enum` fails the build). No loader, no build output; the image in 2.12a
     copies `src/` and runs `node src/main.ts`. Skipped ESLint/Prettier: add if the package grows.
 - [x] **2.4. Run service checks in CI** (`.github/workflows/test.yml`, 10–15 min)
   - [x] Add an independent job using the package's Node version and lockfile. Run clean install,
@@ -157,7 +168,7 @@ accepted the verified artifact. Compilation and verification alone are insuffici
         `^[A-Za-z][A-Za-z0-9_-]{0,63}$`, profile `^[a-z][a-z0-9_-]{0,63}$`, hash lowercase hex.
         `workspaceLocation` refuses `/`, `\`, NUL, `.` and `..` but allows any other character, since
         `disk_location` comes from the workspace name (spaces, parentheses). `sequencePath` refuses a
-        leading `/` and NUL only; traversal and the rest wait for 2.15. Messages name fields, never values.
+        leading `/` and NUL only; traversal and the rest wait for 2.15a. Messages name fields, never values.
   - [x] Define Init success as relative text files and Build success as `commit`, `wasmBase64`,
         `log`, `diagnostics`. Define a bounded error with a stable code, message and optional
         commit, diagnostics and log. Failed responses cannot contain publishable files or wasm.
@@ -200,13 +211,13 @@ accepted the verified artifact. Compilation and verification alone are insuffici
 
 ### Subprocesses and scratch space
 
-- [x] **2.7. Add the launcher and resource limits** (`fprime-sandbox/`, 20–25 min; reviewed)
+- [x] **2.7. Add the Rust reference launcher and resource limits** (`fprime-sandbox/`, 20–25 min; reviewed)
   - [x] Add a small Linux Rust binary and lockfile. Refuse root, supplementary groups, or effective
         or permitted capabilities.
         Disable core dumps and set a generous configurable process limit per job uid. Leave
         the file-size limit unset by default. Fail before exec if a required restriction fails.
-        `fprime-sandbox [--max-processes N] -- /abs/PROGRAM [ARG...]`, one dependency (`libc`;
-        2.8's `seccompiler` uses it too), `compile_error!` off Linux. Refuses uid or gid 0 (real or
+        `fprime-sandbox [--max-processes N] -- /abs/PROGRAM [ARG...]`, one dependency (`libc`),
+        `compile_error!` off Linux. Refuses uid or gid 0 (real or
         effective), any supplementary group other than its own gid (Node's spawn ignores a failed
         `setgroups`), and a non-zero `CapEff` or `CapPrm` from `/proc/self/status` (fails closed if a field
         is missing or unreadable). Sets `RLIMIT_CORE` 0 and `RLIMIT_NPROC` N (default 4096; counts threads), soft = hard, then execs in
@@ -214,7 +225,7 @@ accepted the verified artifact. Compilation and verification alone are insuffici
         126 not executable, 127 not found, as env(1) does. PROGRAM must be absolute: no PATH lookup.
         No file-size option: add one if measurements call for it.
   - [x] Use a test child to inspect limits, argv and exit status. Exercise invalid settings,
-        a failed limit and a missing executable. Keep it out of the service until 2.8.
+        a failed limit and a missing executable. This binary is the reference for 2.8b–d.
         `tests/launcher.rs` (7 tests) plus 2 unit tests of the `/proc/self/status` check, /bin/sh as the
         child. Run as root in `rust:1.100.0-bookworm`
         (locally via `docker run`, see `src/main.rs`; CI job `fprime-sandbox-tests`): the launcher runs as
@@ -222,37 +233,88 @@ accepted the verified artifact. Compilation and verification alone are insuffici
         `RLIMIT_NPROC` the launcher can't raise. A supplementary group, set by hand before dropping to
         nobody, is refused. Also passes as non-root under `docker --user` (the root-only tests skip).
         Not tested: the capabilities refusal alone (as root, uid 0 is refused anyway; a non-root
-        process with ambient capabilities is awkward to set up). Revisit in the 2.12 image tests.
-- [ ] **2.8. Cut jobs off from the network and from other processes** (D1 syscall policy, 20–30 min)
-  - Outcome: nothing a job runs can reach the network, tamper with another process or gain
-    privileges, whatever its code does. This includes a malicious build script or proc macro, and
-    any process it starts.
-    - **No network.** A job cannot open an IPv4 or IPv6 connection or listener, so it can't download
-      anything, send data out or reach other containers, the Action server included. Without
-      netlink and packet sockets it also can't read or change network settings, or capture
-      traffic. This is the job-level block: the container's internal network (2.28) still lets Node
-      reach the Action server, so it doesn't stop jobs on its own.
-    - **No reaching into other processes.** A job can't attach a debugger to another process or read
-      or write its memory, including Node's or another job's.
-    - **No side door.** io_uring is blocked, because it can open sockets without the system call the
-      filter checks.
-    - **No privilege gain.** Even running a setuid program or a file with capabilities gives a job no
-      more privileges than it started with.
-    - **Still works.** Pipes, Unix sockets (Cargo's jobserver and rust-analyzer use them) and
-      ordinary files in its own scratch.
-    - **Not covered here.** Sockets a job inherits already open. Seccomp blocks creating sockets,
-      not using inherited ones, so the runner must pass none (checked in 2.10).
-  - [ ] Add `seccompiler` to the launcher. Apply no-new-privileges and D1 before exec.
-        Deny the listed socket families, tracing, cross-process memory calls and io_uring.
-        Retain local pipes and Unix sockets.
-  - [ ] Run the policy tests on Linux with a control that distinguishes launcher denials from
-        Docker defaults. Check a child inherits the policy. Verify Unix sockets still work.
+        process with ambient capabilities is awkward to set up). Revisit in the 2.12b image tests.
+- [x] **2.8a. Verify the deployment boundary** (D14, 15–25 min)
+  - [x] Inspect merged Compose settings and the running container. Keep Docker's default
+        seccomp profile, `no-new-privileges`, D1 capabilities and read-only mounts. Run a
+        non-root test child and grandchild. Check `NoNewPrivs: 1`, `Seccomp: 2` and zero
+        effective and permitted capabilities. Filter mode alone cannot identify the profile.
+  - [x] Verify only the Action server shares the internal network in M2. Use controlled
+        fixtures to check that peer and loopback access remain possible and that unrelated
+        networks and direct internet egress are unavailable. Check host bridge exposure with
+        the operator. Record the residual access and review it before accepting D14.
+        Closed 2026-12-16 by `gateway_mode_ipv4: isolated` on the network (below). Deployments
+        need Docker Engine 28+; an existing network must be removed and recreated to pick it up.
+  - Evidence (2026-12-16, pd stack `fprime-alpha`, Docker Desktop 29.2.1, runc, linuxkit 6.12.69 arm64;
+    image built from this branch's overlay). Probe: Node in the container (root, D1 caps) spawns
+    `/usr/bin/python3 -I -S probe.py` as 20001:20001, cwd `/`, two-var env, detached, as 2.10b will;
+    a second job 20002 listens on `0.0.0.0:40000`. Scripts and raw output kept outside the repo.
+    - **Container.** `docker inspect`: `user 0:0`, `ReadonlyRootfs`, `init`, `no-new-privileges:true`,
+      `cap_drop ALL` + `CHOWN KILL SETGID SETUID`, no seccomp override (daemon: `seccomp,profile=builtin`),
+      `pids 8192`, `mem 8g`, `cpus 4`, `/ws` ro ext4, `/scratch` tmpfs 0711 exec, `/tmp` and `/dev/shm`
+      tmpfs 1777 noexec 64m. No `docker.sock`. pd's override touches no `fprime_toolchain` setting.
+    - **Job and grandchild.** Uid/gid 20001 ×4, `Groups:` empty, `CapInh/Prm/Eff/Amb` 0, `CapBnd` `e1`
+      (the four D1 caps, unusable after the drop with NNP), `NoNewPrivs: 1`, `Seccomp: 2`, one filter.
+    - **Profile, independent of filter mode.** Same image, same uid, `--network none`, compared with
+      `seccomp=unconfined`: `keyctl` EPERM vs ENOKEY, `io_uring_setup` EPERM vs ok, `unshare(CLONE_NEWUSER)`
+      EPERM vs ok. The stack job matches the default column. `ptrace(TRACEME)` is allowed in both, and the
+      kernel has no Yama, so same-uid tracing is possible.
+    - **Sockets.** Job can create `AF_INET`, `AF_INET6`, `AF_UNIX`, `AF_NETLINK` and listen on
+      `0.0.0.0`. `AF_PACKET` and raw ICMP: EPERM (no `NET_RAW`).
+    - **Reachable.** Node `127.0.0.1:27191` (`/health` 200); the other job's listener (cross-uid, 200);
+      `plandev_action:27186` (`/health` 200). The network holds only the Action and the toolchain.
+    - **Bridge gateway.** `172.29.0.1` answers: port 22 refused (RST), so packets reach the VM's
+      bridge interface; the host-published Action port 31202 times out there. What else listens on
+      that interface depends on the host: operator check.
+      Confirmed with a fixture in the host's network namespace (`--network host`): a job connected
+      to a listener on `0.0.0.0:40100` via `172.29.0.1`; one on `127.0.0.1:40101` was refused.
+      Any host service bound to all interfaces is reachable by default, with no network membership.
+    - **Fix: `gateway_mode_ipv4: isolated`** on `fprime_toolchain` (overlay, 2026-12-16). A/B on
+      throwaway internal networks with the host fixture: `nat` connected, `isolated` refused, peers
+      still reachable by name. Stack network recreated (toolchain got `.1`, no host address) and the
+      probe rerun: Node, the other job and `plandev_action` still answer; the host fixture is
+      unreachable at every candidate (`172.25.0.254` timeout; old gateway, `172.17.0.1`,
+      `172.26.0.1`, `192.168.65.254` `ENETUNREACH`). Job status and syscall results unchanged.
+      The Action → toolchain `/health` smoke test still passes.
+    - **Not reachable.** default-network peers (postgres, workspace, its gateway `172.26.0.1`) and
+      `192.168.65.254` (host): `ENETUNREACH`. `1.1.1.1:443` and UDP `8.8.8.8:53`: `ENETUNREACH`.
+      DNS resolves only `plandev_action`; `plandev_postgres`, `host.docker.internal`, `example.com` fail.
+    - Not covered: cross-uid signals and `process_vm_*` (2.11c), descriptors (2.10b).
+  - [x] If the deployment requires jobs to have no IP sockets, keep the original 2.8
+        per-job isolation objective. Changing launcher language cannot satisfy it. Record
+        the review decision in D14 before depending on this profile.
+        Decided 2026-12-16: not required. Jobs may keep IP sockets and reach Node, the Action
+        server and each other. No per-job filter for the alpha.
+- [ ] **2.8b. Port the privilege checks to Python** (15–20 min)
+  - [ ] Add a Linux-only, standard-library `launcher.py` outside writable paths. Match 2.7's
+        real and effective uid/gid checks, supplementary group rule and zero `CapEff` and
+        `CapPrm`. Require inherited `NoNewPrivs: 1`. Reject missing, malformed or unreadable
+        status. Use explicit failures, never Python assertions for enforcement.
+  - [ ] Port the status fixtures, including the primary gid alone, extra groups, nonzero
+        masks and missing fields. Keep this code behind tests.
+- [ ] **2.8c. Port limits and exec behavior** (20–30 min)
+  - [ ] Preserve the 2.7 argv contract, absolute executable, positive process limit (4096
+        default), soft and hard core limit zero and soft and hard process limits equal.
+        Leave file size unchanged. Apply with `resource.setrlimit` before running any tool.
+  - [ ] Use `os.execv` with a fixed executable and explicit argv. Keep PID and process group.
+        Test signal behavior including SIGPIPE, argument boundaries and tool exit status.
+        Keep launcher diagnostics on stderr. Preserve 125 for refusal or setup failure,
+        126 for an unexecutable program and 127 for a missing one. Test failed limits too.
+- [ ] **2.8d. Compare both launchers in Linux CI** (15–25 min)
+  - [ ] Use the 2.7 integration cases against both launchers under `no-new-privileges`.
+        Run the root, gid 0 and extra-group refusals as root in a disposable test container.
+        Check that refusals never start the target. Verify Python also refuses a missing
+        no-new-privileges flag using a status fixture. Keep both test paths until 2.12c.
+  - [ ] Run `/usr/bin/python3 -I -S` from a trusted cwd. Check with a harmless shadow module
+        and a sentinel in `PYTHONPATH` that neither can affect startup.
 - [ ] **2.9. Lease a uid/gid and create private scratch** (20–30 min)
   - [ ] Lease a distinct non-root pair from a local pool per Init, Build or later LSP session.
         Create a private job directory under a supervisor-owned parent. Set mode 0700 before
-        assigning ownership. Create the home, temp, source, target and output inside as the job.
+        assigning ownership. Node creates only the top directory. The job creates its private
+        home and temp directories before starting tools. Python also creates source, target
+        and output directories for Build. No second lease or handoff between Git and Cargo.
         Keep the supervisor-owned parent traversable by job uids (0711, as 2.28's `/scratch` is) and
-        each job directory 0700. Node can't use a job directory as `spawn`'s cwd (see 2.10).
+        each job directory 0700. Node can't use a job directory as `spawn`'s cwd (see 2.10a).
   - [ ] Test simultaneous leases for the same caller, pool exhaustion, abort and restart.
         Never share an active lease. Return a busy error if none is available. Reuse an id only
         after D1 cleanup. Keep uncertain leases unavailable, including after a Node restart.
@@ -263,36 +325,54 @@ accepted the verified artifact. Compilation and verification alone are insuffici
     2.28 now provisions the tmpfs (`/scratch`, root-owned 0711, exec, 4g default), so take that unless
     review says otherwise. Checked there: Node can create and chown job dirs, can't read or remove them;
     the job uid empties its own. Size the container memory limit for scratch plus processes.
-- [ ] **2.10. Run a fixed command as the assigned uid** (20–30 min)
-  - [ ] Add a Node runner using `spawn` with an absolute launcher path, argv array, uid/gid,
-        detached process group, a fixed trusted cwd (e.g. `/`) and an environment allowlist. Set private `HOME`,
-        `TMPDIR`, Cargo paths and offline mode. Use a closed list of commands.
-        Use this runner for filesystem work inside user directories, including copy-out.
-        From 2.28's run: `HOME`, `TMPDIR` and `CARGO_TARGET_DIR` must be in the job dir (`/` is
-        read-only, `/tmp` is noexec and 64m). `CARGO_HOME` can stay `/usr/local/cargo`: offline
-        vendored builds never write to it.
+- [ ] **2.10a. Enter scratch after dropping privileges** (`launcher.py`, 10–15 min)
   - [ ] Add `--cwd /abs/DIR` to the launcher (absolute only). It changes directory after the
         privilege checks, as the job uid, and fails closed (125) on error. Why: libuv `chdir`s
         before `setuid`, so as root without `DAC_OVERRIDE`/`DAC_READ_SEARCH` a 0700 job directory
         as `spawn`'s cwd fails with EACCES.
-  - [ ] Test the real Node → launcher → child chain under D1's Compose capabilities and check the
-        child's working directory.
-  - [ ] Inspect a launched child and grandchild. Check the leased uid/gid, no supplementary
-        groups, zero effective capabilities, expected cwd, only intended descriptors and no
-        sentinel secret. Test argv boundaries, spawn failure, non-zero exit and both streams.
+  - [ ] Test the resulting cwd, a relative argument and a missing or inaccessible directory.
+        Keep the 2.7 invocation valid when the option is omitted.
+- [ ] **2.10b. Spawn one job entry point** (`service/`, 20–30 min)
+  - [ ] Spawn `/usr/bin/python3 -I -S /opt/fprime/launcher.py` with an argv array, leased
+        uid/gid, detached process group, trusted spawn cwd `/` and `--cwd <job-dir>`.
+        Pass `/usr/bin/python3 -I -S` explicitly for Python targets too. Allow only fixed image entry
+        points for Init, Build and cleanup. Add rust-analyzer in M3. No Node commands for Git,
+        archive extraction, cache copy, Cargo, verification or Build artifact collection.
+  - [ ] Allowlist the environment. Set private `HOME`, `TMPDIR` and `CARGO_TARGET_DIR` under
+        the job directory and force offline mode. Keep `CARGO_HOME=/usr/local/cargo` for
+        vendored crates. Pass only the required pipes. Use `shell: false`. Keep the executable,
+        Python imports and tool search path independent of workspace and scratch contents.
+  - [ ] Test Node → launcher → Python fixture → child under D1's Compose capabilities.
+        Before 2.12a, mount the trusted test scripts read-only in a test-only override.
+        Assert the worker starts in its 0700 directory and its child stays in the group.
+  - [ ] Check the leased ids, no extra groups beyond 2.7's allowance, both capability
+        masks, inherited 2.8a flags, cwd, only intended descriptors and no sentinel secret.
+        Test argv boundaries, spawn failure, non-zero exit and both streams.
 - [ ] **2.11a. Cap output and stop cancelled processes** (20–30 min)
-  - [ ] Drain stdout and stderr with a shared byte budget and a truncation marker. On timeout,
-        abort or disconnect, terminate the group, escalate after a grace period and wait for
-        cleanup. Clear timers and listeners on every exit.
+  - [ ] Drain both pipes concurrently. For Build, cap machine-readable stdout separately from
+        stderr logs (D13). Truncate logs with a marker and keep draining. Reject oversized or
+        incomplete results, never truncate them into success. Test a valid result after noisy logs.
+  - [ ] One deadline covers the whole job. On timeout, abort or disconnect, stop the group,
+        escalate after a grace period and wait for cleanup. Do not wait for pipe EOF before
+        stopping surviving children. Clear timers and listeners on every exit.
   - [ ] Exercise noisy, sleeping and child-spawning fixtures. A concurrent job must remain
         usable. Test cancellation, timeout and normal exit with a descendant still running.
 - [ ] **2.11b. Clean up before releasing the lease** (15–25 min)
-  - [ ] Apply D1 cleanup on every exit. Test restrictive modes, a symlink to a sibling job,
+  - [ ] Node runs D1 cleanup even if Python fails before setup or dies mid-archive or during
+        compilation. Stop survivors before the separate job-uid cleanup helper runs. Never
+        rely on Python's `finally` for lease safety. Test restrictive modes, a symlink to a sibling job,
         a leftover process and failed cleanup. Confirm no unrelated file changes, no early uid
         reuse and no dependency on filesystem permission overrides.
   - [ ] Verify a clean retry gets fresh scratch. Check an interrupted supervisor cannot hand
         a surviving job's identity to a new request.
-- [ ] **2.12. Package and smoke-test the runtime** (`Dockerfile`, 20–30 min)
+- [ ] **2.11c. Check concurrent jobs and uid reuse** (15–25 min)
+  - [ ] Run two fixtures with distinct leases. Verify neither can modify the other's
+        scratch, target or output, or signal the other job. Check that any survivor blocks
+        uid reuse. Run a later job on a cleaned lease and check for stale state.
+  - [ ] Audit shared writable locations including `/tmp` and `/dev/shm`. A private `TMPDIR`
+        is a default, not access control. Remove unnecessary writable mounts where compatible.
+        Verify no trusted step consumes shared leftovers. Record remaining exposure.
+- [ ] **2.12a. Package the runtime** (`Dockerfile`, 10–20 min)
   - Started with the smoke-test overlay in 2.28 (`d792a1958`): the M1 stage is now `toolchain`; `service-deps` runs `npm ci
     --omit=dev` on `node:24.18.0-bookworm-slim`, and the default `service` stage copies in its `node`
     binary (no npm), `node_modules`, `package.json` and `src/`, runs as `1000:1000`, `CMD node src/main.ts`.
@@ -301,15 +381,23 @@ accepted the verified artifact. Compilation and verification alone are insuffici
     rest below.
     The image keeps `USER 1000:1000` for a plain `docker run`; the Compose overlay sets D1's
     `user: "0:0"`, which is what Node needs to lease uids (2.28).
-  - [ ] Build the launcher and service in stages. Add Node 24, the launcher and compiled service
-        to the M1 image. Retain the local init and build commands. Check Git and archive tools are
-        present. Leave deployment opt-in.
-  - [ ] Add a Linux image test command for 2.7–2.11b. Through the runner, initialize MathDeployment
-        and build its starter offline as a non-root process with writable scratch only. Confirm
-        verification succeeds and the runner can still report a compile failure.
-  - [ ] Repeat with concurrent jobs. Confirm neither can modify the other's scratch, the
-        workspace or the image cache. Measure peak memory, processes, scratch and elapsed
-        time for a cold build. Repeat with the seeded target in 2.23.
+  - [ ] Copy the root-owned launcher to `/opt/fprime/launcher.py` in the service stage.
+        Test the exact interpreter and flags with the image's standard library, Git and M1
+        scripts. No new Rust build stage or pip dependency. Keep the opt-in overlay.
+- [ ] **2.12b. Smoke-test the runner before the Build worker exists** (15–20 min)
+  - [ ] Under the Compose policy, run a fixed test fixture through Node → launcher → Python.
+        Have it create private directories, run the M1 MathDeployment init and build offline,
+        and report a compile failure too. No Git integration or HTTP Build route needed yet.
+  - [ ] Repeat concurrently. Check privilege refusal, 2.8a's deployment assumptions in the
+        worker and child, private scratch, read-only mounts, limits, cancellation and cleanup.
+        Record peak memory, processes, elapsed time and scratch use. Repeat with the real
+        worker at 2.23 and both endpoints at 2.27.
+- [ ] **2.12c. Retire the Rust reference launcher** (10–15 min)
+  - [ ] After parity and image tests pass, remove only the 2.7 crate and its obsolete CI
+        wiring. Retain Python tests, including the root-only cases. Check required CI job
+        names before renaming checks. Keep the native Rust toolchain for sequence builds.
+  - [ ] Rebuild and rerun 2.12b. If parity fails, keep the reference implementation and
+        resolve the discrepancy before removing it.
 
 ### Workspace access and build inputs
 
@@ -320,39 +408,45 @@ accepted the verified artifact. Compilation and verification alone are insuffici
   - [ ] Start the image against a disposable volume mounted read-only, writable and absent.
         Only the read-only case may start. Check no probe file remains.
 - [ ] **2.14. Resolve the Build workspace on the mount** (`service/`, 10–20 min)
-  - [ ] Validate `workspaceLocation` as a single nonempty directory name. Reject absolute
-        paths, separators, dot segments and symlinks. Require an existing directory directly
-        under `/ws`. Use the mounted repo without any HTTP or database lookup.
+  - [ ] Reuse 2.5's single-name validation. Node checks that the direct child of `/ws` exists
+        and is a directory, rejecting symlinks. Pass that resolved path to Python. Do not
+        inspect the working tree for the project, run Git in Node or call another service.
   - [ ] Test a valid location, missing directory, file, traversal and symlink. Reject invalid
         locations before running Git. Init needs no workspace location.
-- [ ] **2.15. Validate project paths** (15–25 min)
-  - [ ] Validate `sequencePath` and relative names returned by Init. Reject absolute paths,
-        traversal, reserved segments, symlinks and escapes. Allow generated `.cargo` and `.vscode`.
-  - [ ] Given a root and a sequence path, walk up to the nearest `Cargo.toml` within that root.
-        Require `src/bin/<name>.rs` relative to it. Test a nested project, duplicate names,
-        a missing manifest, a sibling directory and an invalid starter name.
-- [ ] **2.16. Pin one commit per build** (15–20 min)
-  - [ ] Resolve `HEAD^{commit}` once in the selected repo. Scope `safe.directory` to that
-        repo. Use an explicit Git argv, a bounded runner and the request uid. Keep the full
-        object id on the job. Fail clearly if there is no commit.
-  - [ ] Use a temporary Git repo. Advance its branch after resolution and show the job still
-        holds the original id. Cover a dirty tree, a missing repo and failed Git commands.
-- [ ] **2.17. Extract a fresh source snapshot** (20–30 min)
-  - [ ] Stream `git archive <sha>` into empty per-request scratch as the request uid. Bound
-        expanded bytes, entry count and time. Accept regular files and directories only,
-        validate paths and restore execute permission only for the expected `.cargo/wasm-link`.
-        Check both archive and extraction status and discard partial results. Use a library
-        that supports safe extraction. Do not write a tar parser.
-  - [ ] Run 2.15 discovery on the snapshot. Test that dirty edits, a later save and a deleted
-        file cannot change the selected tree. Check a nested project and a truncated archive.
-        Never fall back to the live checkout.
-- [ ] **2.18. Check the snapshot dictionary** (15–20 min)
-  - [ ] For M2 Init projects, use a fixed `dictionary/commands.json` path. Init supplies that
-        basename to the generator so `build.rs` references it. Hash the exact snapshot bytes
-        and compare to the SHA-256 supplied by the trusted Build Action.
-  - [ ] Return a distinct missing/mismatch error naming Sync Dictionary before invoking Cargo.
-        Test changed whitespace, a changed parcel, and a live edit after snapshot creation.
-        The hash checks consistency with the Action's input at request time.
+- [ ] **2.15a. Find the selected project in Python** (15–20 min)
+  - [ ] Add a Python helper that takes a snapshot root and `sequencePath`. Reject absolute
+        paths, traversal, reserved segments, symlinks and escapes. Find the nearest ancestor
+        `Cargo.toml` within the snapshot and require `src/bin/<name>.rs` relative to it.
+  - [ ] Test temporary trees with nested projects, duplicate names, a missing manifest, a
+        sibling directory and invalid names. Keep Init file validation with 2.20.
+- [ ] **2.15b. Run Python worker tests in CI** (10–15 min)
+  - [ ] Extend 2.8d's Python tests with temporary repos and test commands. Use Git and
+        the image's Python minor version. Keep native compilation out of this job.
+        Check that a failing worker test fails CI.
+- [ ] **2.16. Pin one commit in the Python worker** (15–20 min)
+  - [ ] Add an internal `--job` entry to `fprime-project-build` behind tests. Read the fixed
+        inputs in D13. Set up the private directories under the job cwd. Use explicit
+        Git argv with `safe.directory` scoped to the selected repo. Resolve `HEAD^{commit}`
+        once and flush the full object id to Node immediately, before any project code runs.
+        Fail with `NO_COMMIT` for an empty repo. No success result until 2.22a.
+  - [ ] Test a temporary repo, spaces in the location, a dirty tree, missing repo, malformed
+        Git output and failed Git commands. Advance the branch after pinning and keep the
+        original id. Keep the M1 smoke command working as these helpers land.
+- [ ] **2.17. Extract the pinned tree in Python** (20–30 min)
+  - [ ] Stream `git archive <sha>` into a standard archive library in the worker. Extract
+        only regular files and directories below a fresh source root. Reject unsafe paths,
+        links and special entries. Restore execute permission only for `.cargo/wasm-link`.
+        Cap expanded bytes and entry count. Use the job deadline. Drain errors without
+        blocking, check both Git and extraction, and abandon partial trees on failure.
+  - [ ] Find the project with 2.15a in that tree. Test a nested project, traversal, links,
+        limits, truncation and a failing archiver. Prove a dirty edit, later save or deletion
+        cannot change the snapshot. No fallback to the working tree.
+- [ ] **2.18. Check the snapshot dictionary in Python** (10–15 min)
+  - [ ] Hash the exact bytes of the selected project's `dictionary/commands.json` with SHA-256.
+        Compare to the Action's `dictionaryHash` before starting Cargo. A missing or different
+        dictionary returns `DICTIONARY_MISMATCH` naming Sync Dictionary, with the pinned id.
+  - [ ] Test whitespace changes, changed parcel, missing dictionary and a later live edit.
+        Use a test command to prove a mismatch stops the build before compilation.
 - [ ] **2.19a. Precompile external dependencies in the image** (`Dockerfile`, 20–30 min)
   - [ ] Use a trusted dependency-only fixture matching the generated manifest, lockfile, Cargo
         config, features and release target. Build offline with M1's pinned tools, vendor paths
@@ -360,40 +454,60 @@ accepted the verified artifact. Compilation and verification alone are insuffici
   - [ ] Store the required outputs and Cargo fingerprints in a read-only image directory.
         Check the fixture contributes no reusable project code, generated mission dictionary
         or sequence wasm. Confirm the unprivileged runner cannot change the image copy.
-- [ ] **2.19b. Copy dependencies into a new target for every build** (20–25 min)
-  - [ ] As the job uid, copy the image cache into a new writable `CARGO_TARGET_DIR` in
+- [ ] **2.19b. Seed a private target in Python** (20–25 min)
+  - [ ] Have the worker copy the image cache into its new writable `CARGO_TARGET_DIR` in
         scratch. Preserve timestamps and allow writes to the private copy. Never hard-link
         files to the shared cache. Remove partial copies on error.
-  - [ ] Build the same sequence concurrently in distinct targets. Modify one copy and verify
-        the other copy and image remain unchanged. Discard both targets on completion or abort.
-        No per-project build mutex or writable cache survives between builds.
+  - [ ] Seed two targets concurrently. Modify one and check the other and the image remain
+        unchanged. Discard both targets on completion or abort.
+        No per-project mutex or shared writable cache. Exercise concurrent real builds in 2.23.
 
 ### Init, Build and diagnostics
 
 - [ ] **2.20. Run Init in scratch** (20–25 min)
-  - [ ] Stage the supplied original JSON as `commands.json`. Run `fprime-project-init` with
-        explicit crate and sequence names, and the selected profile if supplied. Validate names
-        and profile before spawning. Keep the input outside the generated tree.
-  - [ ] Return bounded, relative UTF-8 files from the fresh tree as the request uid. Include
-        `Cargo.lock`, `.cargo/wasm-link` and profiles. Exclude scratch, target and Git internals.
+  - [ ] Use the separate Init entry point as the job uid. Stage the supplied original JSON
+        as `commands.json` outside the generated tree. Node validates names and profile
+        before spawning. Pass the dictionary on stdin to `fprime-project-init` in job mode.
+        Supply explicit crate and sequence names, plus the selected profile if present.
+  - [ ] Validate generated paths in the Init job. Allow `.cargo` and `.vscode`, reject absolute
+        names, traversal, links and reserved paths. Return bounded relative UTF-8 files over
+        a pipe. Include `Cargo.lock`, `.cargo/wasm-link` and profiles. Exclude scratch, target
+        and Git internals.
         Test invalid input, generator failure, unsupported file type and successful cleanup.
         Confirm `fprime-wasm init` names `dictionary/<file>` after the input's basename, not the
         crate, so 2.18's fixed `dictionary/commands.json` holds.
 - [ ] **2.21. Wire `POST /init`** (15–20 min)
+  - [ ] Review D14 before enabling either endpoint. Confirm whether reachable callers may
+        request work and enforce that decision for both routes. Keep credentials out of jobs.
   - [ ] Connect 2.5–2.6, generated path validation and 2.20. Generate in scratch without
         reading a workspace. The Init Action checks the destination and writes the files.
   - [ ] Send a real MathDeployment request to the image. Reconstruct the returned project in
         a test directory and check it offline. A failure returns no partial file list.
-- [ ] **2.22. Run Step 7 on a snapshot** (20–25 min)
-  - [ ] Invoke `fprime-project-build <snapshot-project> <name> --out <fresh-output>` through
-        the runner with 2.19b's private target. Keep Step 7's single-bin selection, `--locked` and native
-        `fprime-wasm verify` on the staged module. Pass `--locked` to its metadata query too.
-        Update its docstring: the "mutex per user and project" note predates D4's fresh targets.
-  - [ ] Read only a bounded regular `<name>.wasm` from this request's output as the user after
-        exit zero. Test a broken sibling, compile error, missing output, stale lock and forced
-        verify failure. Never pick up a previous module from the target directory after failure.
+- [ ] **2.22a. Run the build and verification from Python** (20–25 min)
+  - [ ] Connect 2.15a–2.19b in `fprime-project-build --job`. Reuse Step 7 as a function
+        on the snapshot. Pass `--locked` to both the selected bin build and `cargo metadata`.
+        Remove the stale mutex note. Keep tool output off the worker's result stream.
+        Report compile and verify errors separately as `BUILD_FAILED` and `VERIFY_FAILED`.
+  - [ ] Read a bounded, regular file from this request's target. Reject links or missing
+        output. Run native `fprime-wasm verify` on a fresh staged copy of those bytes.
+        Return the same bytes via D13 only after success. Never collect a previous artifact
+        or accept an output path from the request. Test a broken sibling, compile error,
+        stale lock, missing or oversized module and forced verification failure.
+- [ ] **2.22b. Collect the worker result in Node** (`service/`, 15–25 min)
+  - [ ] Implement the D13 reader with 2.11a's byte caps. Validate the pin and terminal record
+        independently. Retain the pin on subsequent failure. Wait for exit and stream completion.
+        A signal, cancellation, invalid response or nonzero exit cannot yield wasm.
+  - [ ] Feed split, duplicated, truncated, oversized and out-of-order records, invalid base64,
+        misleading tool logs and success followed by a failed exit.
+- [ ] **2.22c. Smoke-test one real worker before HTTP** (10–15 min)
+  - [ ] Replace the 2.12b test fixture for this check with the Python worker and a disposable
+        read-only Git repo. Run the Node runner directly. Check one Build launch, one pinned
+        sha, verified bytes, no changes to the mount and clean teardown.
+  - [ ] Change only the expected hash and confirm failure before Cargo with the same sha and
+        no artifact. Keep this check runnable without an Action server or database.
 - [ ] **2.23. Compare copied targets with empty targets** (image regression test, 20–30 min)
-  - [ ] For each run, start with a new target. Build A, B, A again from pinned archives.
+  - [ ] Exercise the worker on the same project concurrently with separate leases and targets.
+        Then use fresh targets to build A, B, A again from pinned archives.
         Compare each seeded build with an independent cold build, including equal commit
         timestamps, a command edit, a dictionary-only edit and a profile-only rejection.
   - [ ] Require matching bytes or the expected failure. Inspect Cargo's verbose output to
@@ -401,22 +515,25 @@ accepted the verified artifact. Compilation and verification alone are insuffici
         copy time, total elapsed time and disk overhead separately on MathDeployment.
         If reuse fails or outputs differ, use empty private targets while investigating.
 - [ ] **2.24. Capture Cargo messages from the same build** (`fprime-project-build`, 15–20 min)
-  - [ ] Add optional machine-readable output using Cargo's `--message-format=json` through
-        `fprime-wasm build --`. Preserve the current local CLI default, readable stderr,
-        verification output and exit codes. Avoid a second compile or check.
+  - [ ] In job mode request Cargo's `--message-format=json` through `fprime-wasm build --`.
+        Route tool output to the log pipe (stderr), including verification failures. Keep
+        stdout for D13. No second compile or check. Avoid buffering the full compiler output.
   - [ ] Keep human-readable logs bounded when streaming JSON.
         Capture a real warning, compile error and verify failure as small fixtures. Include
         plain-text wrapper output interleaved with JSON and one line split across chunks.
 - [ ] **2.25. Translate compiler diagnostics** (`service/`, 15–25 min)
-  - [ ] Parse bounded `compiler-message` records into severity, message, optional code and
-        primary span with workspace-relative file, one-based line and column. Preserve a
+  - [ ] In Node, parse the bounded stderr stream incrementally for `compiler-message` records.
+        Map severity, message, optional code and primary span to the 2.5 shape. Use the selected
+        sequence path to map project-relative paths back to workspace-relative paths. Preserve a
         useful bounded log for spanless errors, malformed output and native verification.
   - [ ] Test the fixtures from 2.24, nested project paths, oversized records and a message
         without a primary span. Strip private scratch paths. Warnings alone do not fail Build.
 - [ ] **2.26. Wire `POST /build`** (20–25 min)
-  - [ ] Compose mount resolution, pinned snapshot, project and dictionary checks, locked build,
-        diagnostics and cleanup. Return the pinned source sha with the verified bytes on success.
-        Carry it through errors after resolution. Never re-read `HEAD` to label the result.
+  - [ ] Compose 2.5–2.6, mount resolution, a lease, one Python worker via 2.10b, the 2.22b
+        result reader, diagnostics and cleanup. Return 2.5's `BuildSuccess` with the recorded
+        sha. Treat local callers as untrusted under D14. Use `errorBody()` for failures.
+        Give 2.6's timeout handler the recorded id for a 504 after pinning. Never re-read `HEAD`.
+        Test deadlines before and after the pin without sending a second response.
   - [ ] Exercise the HTTP route with test doubles. Cover bad input, missing repo, mismatch,
         compile and verify failure, timeout, cancellation and success. Assert no failed response
         contains wasm and no request leaves its temporary tree behind.
@@ -424,18 +541,20 @@ accepted the verified artifact. Compilation and verification alone are insuffici
   - [ ] Test without workspace service, database, tokens or outbound network access. Use a
         disposable read-only Git volume. Run Init, have a fixture writer commit the returned
         files and build a selected bin using the fixture's directory name. Compare the
-        response with a local Step 7 build and check the source commit and diagnostic paths.
-  - [ ] Run a failed build after success and a second request after cancellation. Check the
-        mounted tree is unchanged by the service. Document the Linux image test command and
-        record its result separately from the fast unit CI job.
+        response with a Step 7 build of that snapshot. Advance `HEAD` after pinning using a test
+        barrier. Check the original sha, bytes and diagnostic paths. Cancel once during Git
+        extraction and once during compilation. Check a clean retry in both cases.
+  - [ ] Run a failed build after success. Check that only the fixture writer changed the
+        mount. Document the Linux image test command and record its result separately
+        from the fast unit CI job.
 
 ### Deployment and existing PlanDev services
 
 - [ ] **2.28. Add an optional Compose override** (20–30 min)
-  - Pulled forward so 2.8–2.27 are built and tested against the real Compose settings
+  - Pulled forward so 2.8a–2.27 are built and tested against the real Compose settings
     (`fprime-toolchain/docker-compose-fprime.yml`; first cut `bb3fcf902`, `d792a1958`; full container
     policy 2026-12-15, uncommitted). `fprime_toolchain` builds the Dockerfile's default `service` target
-    (2.12). No `container_name`, so pd stacks don't collide. Needs the root `.env` (Compose interpolates
+    (2.12a). No `container_name`, so pd stacks don't collide. Needs the root `.env` (Compose interpolates
     the whole merged file).
     - **Full-stack test rig:** pd stack `fprime-alpha` (slot 11, `--empty`, project `pd-fprime-alpha`)
       on this worktree, with the overlay in its registry `extraComposeFiles`. `pd stack up fprime-alpha
@@ -480,19 +599,23 @@ accepted the verified artifact. Compilation and verification alone are insuffici
         exactly D1's four effective capabilities on Node and zero on job processes. Run the
         cleanup tests without filesystem overrides. Document configurable defaults and confirm
         a representative heavy build fits. Avoid per-user quotas and request throttling.
-        Node's four capabilities: checked. Children launched by the real runner (2.10), the
-        launcher's seccomp policy (2.8) and the cleanup tests (2.11b) are rechecked here once built.
-        A heavy build and final defaults wait for 2.12's measurements.
+        Recheck 2.8a with the actual Node runner, Python worker and Git and Cargo children.
+        Test 2.11b–c cleanup and concurrency in the stack. Confirm the leased uid, default
+        filtering, internal network and private target. Use 2.12b and 2.23 measurements
+        for final defaults.
   - Action concurrency (D12, decided 2026-12-15): the alpha keeps `ACTION_WORKER_NUM` and
     `ACTION_MAX_WORKER_NUM` at 1, so the overlay leaves them alone and one build blocks every other
     Action (a known limitation). The toolchain service and the F Prime Actions are still built for
-    concurrent requests and tested with at least 2 workers (2.12, 2.19b, 2.36b): set them in a
-    test-only override or the pd stack's own file, not in this overlay.
+    concurrent requests. Test the service directly in 2.12b and 2.23. Use at least two Action
+    workers in 2.36b via a test-only override or the pd stack's own file outside this overlay.
 - [ ] **2.29. Document the service** (`README.md`, 10–15 min)
   - [ ] Give exact build, opt-in startup, smoke test and teardown commands. Document request
         fixtures, environment, limits, logs, scratch lifetime, commit selection and errors.
         Show where writes occur and what the alpha trusts. No real tokens in examples.
-  - [ ] Follow the commands from a clean checkout. Confirm the original M1 CLI still works.
+  - [ ] Document the Node → launcher → Python workflow, D13 pipes and the 2.22c smoke test.
+        Describe D14's remaining network access, required Docker defaults and review triggers.
+        Follow the commands from a clean checkout. The M1 CLI is a useful fixture, with no
+        separate compatibility commitment.
 - [ ] **2.30. Register the file types** (`deployment/`, 15–25 min)
   - [ ] Update `postgres-init-db/sql/tables/ui/file_extension_content_type.sql` and add matching
         Hasura up/down SQL for migration 42 (recheck the next free number on the merge base).
@@ -616,6 +739,10 @@ test each new entry point in its own commit. Use the Actions API version from 2.
 
 ## Milestone 3: adaptation and LSP
 
+- [ ] Revisit D14 before changing the network or exposing WebSockets. Start rust-analyzer
+      through the same launcher under its session uid. Recheck the isolation of Init and
+      Build if the toolchain gains another network or a gateway connection.
+
 - [ ] languages: an optional `sequenceFile {workspaceId, path}` on `PhoenixContext`; an optional or no-op
       `commandInfoMapper`
 - [ ] languages: the `fprime-rust` adaptation with `@codemirror/lang-rust` highlighting, exposed as
@@ -664,6 +791,8 @@ test each new entry point in its own commit. Use the Actions API version from 2.
 | D10 | Milestone branches off `feat/fprime-rust-alpha` per repo; PRs into the alpha branch | Adopted |
 | D11 | Stay on fprime-wasm 0.1.10 with two `fprime_macros` patches; move to 0.2 soon after it is final, tracking what changes in "Moving to fprime-wasm 0.2" | Approved |
 | D12 | Ship the alpha with one Action worker (`ACTION_MAX_WORKER_NUM` 1). Build the toolchain service and F Prime Actions for concurrency anyway, and test them with at least 2 workers. Multi-worker Actions in general need attention outside the F Prime work. | Decided 2026-12-15 |
+| D13 | Node supervises one sandboxed `fprime-project-build` worker per Build. Python owns Git through verification. | Agreed 2026-12-16. Pipe details proposed below. |
+| D14 | Use a Python launcher. Retain Docker's default seccomp and defer an additional per-job filter for deployments accepting the access described below. | Accepted 2026-12-16: jobs may keep IP sockets and local reachability (2.8a). Host access closed with an isolated gateway. |
 
 ## Findings
 
@@ -769,7 +898,7 @@ accidental damage and interference from misbehaving code, and account for malici
 |---|---|
 | Workspace integrity | Only the workspace service may persist workspace changes, using the caller's permissions. The entire workspace volume is intentionally readable by jobs. |
 | Build integrity | Concurrent jobs must not modify each other's inputs, tools, caches or outputs. Never reuse writable project state across builds. |
-| Infrastructure integrity | Keep credentials, privileged descriptors and network access away from project code. Keep the toolchain and precompiled dependencies read-only. |
+| Infrastructure integrity | Keep credentials and privileged descriptors away from project code. Keep tools and the image cache read-only. Restrict network reachability at the container boundary under D14. |
 | Availability | Allow heavy parallel builds. Bound runaway work at the container and job levels. Temporary contention is acceptable. |
 
 A pinned Git archive identifies the chosen source tree. A build script can still read live files
@@ -784,26 +913,24 @@ D5 protects publication of the output file across concurrent builds.
 2. **Node supervisor.** Validate the request, lease a unique non-root uid/gid and create the
    job directory. Node runs as container root with the four capabilities below. Keep network
    listeners, client sockets and credentials out of child processes.
-3. **Launcher and Git.** For each command, Node uses `spawn` with a fixed executable, argv,
-   leased uid/gid, detached process group and allowlisted environment. Clear supplementary
-   groups. Pass only required standard streams over pipes or close them. Use private `HOME`,
-   `TMPDIR` and Cargo paths. The launcher applies the policy below before exec. Run Git as
-   the job, pin one commit, extract in scratch and validate the snapshot dictionary.
-4. **Cargo and verification.** Copy the immutable dependency cache into the job's fresh target.
-   Run Step 7 under the same restrictions. Build scripts, proc macros, the linker and their
-   children must have zero effective capabilities. Restore executable permission in the
-   snapshot only for the expected `.cargo/wasm-link`. Only job scratch is writable.
-5. **Return and publish.** After successful verification, use a helper running as the job uid
-   to read the bounded regular output file and send its bytes over a pipe. Node returns bytes,
-   commit id and bounded diagnostics to the Action. The Action publishes through the workspace
-   API with the precondition from step 1. A rejected write fails the run even after verification.
-6. **Cleanup on every exit.** On completion, error, timeout, abort or disconnect, stop remaining
+3. **Launcher.** Node starts one process group under the leased uid/gid with an allowlisted
+   environment, pipes and a fixed trusted spawn cwd. The isolated Python launcher verifies
+   identity and inherited protections, applies limits, enters scratch as the job uid and
+   execs the worker in place. No additional launcher calls between build stages.
+4. **Python worker.** `fprime-project-build` pins the commit, reports its id, extracts that
+   archive, finds the project and checks its dictionary. It seeds a private target, builds
+   the selected sequence offline and verifies it. The worker streams logs and returns the
+   bounded verified module. See D13 below.
+5. **Cleanup on every exit.** On completion, error, timeout, abort or disconnect, stop remaining
    job processes before cleanup. Use the process group for cancellation and check for survivors
    under the leased uid. Group exit alone does not establish that the uid is idle. A trusted
    helper under the job uid removes contents without following symlinks, restoring owner
    permissions if necessary. Node removes the empty top-level directory from its own parent.
    Wait for the helper to exit and confirm no processes or writable state remain before reuse.
    If uncertain, quarantine that lease. Restarting Node alone does not establish a clean slate.
+6. **Return and publish.** Node checks the worker result and exit status, maps diagnostics
+   and returns success only after teardown. Only the Action publishes through the workspace
+   API with the precondition from step 1. A rejected write fails the run.
 
 Init follows the same lifecycle with scratch-only generation. In M3, each rust-analyzer session
 holds its own lease until teardown. Allocate from an in-memory pool, independent of usernames.
@@ -832,14 +959,32 @@ cap_add: [SETUID, SETGID, CHOWN, KILL]
 | `CHOWN` | Hand a newly created scratch directory to the job. |
 | `KILL` | Signal jobs running under other uids for cancellation and cleanup. |
 
-Leave `DAC_OVERRIDE` and `FOWNER` out. Use job-uid helpers for work inside job-owned paths,
-including copy-out and deletion. If cleanup fails, retain the lease and report the failure
-instead of silently broadening permissions.
+Leave `DAC_OVERRIDE` and `FOWNER` out. Only processes running as the leased uid work inside
+job directories. The worker sends results over a pipe. Keep a separate cleanup helper so
+teardown also works after a crash. If cleanup fails, retain the lease and report the failure.
 
-The Rust `fprime-sandbox` launcher uses `seccompiler` before exec. Deny creation of `AF_INET`,
-`AF_INET6`, `AF_NETLINK` and `AF_PACKET` sockets, `ptrace`, `process_vm_*` and `io_uring_*`.
-Keep local pipes and Unix sockets for Cargo and rust-analyzer. Do not mount host control sockets.
-Verify restrictions in the running image, including descendants.
+#### Proposed alpha boundary (D14)
+
+- **Launcher.** Run a small trusted Python script from the read-only image. Node switches
+  identity before interpreter startup. `-I -S` limits startup imports. The script verifies
+  the drop and limits resources. The OS enforces permissions. Keep project parsing, Git
+  and compilation in the worker. M3 can exec rust-analyzer directly from the launcher.
+- **Docker.** Keep Docker's default seccomp filter and `no-new-privileges:true`. Never set
+  `seccomp=unconfined`. The no-new-privileges flag prevents setuid, setgid and file capability
+  gains on exec. It does not revoke existing privileges. D14 adds no per-job syscall filter.
+  Separate uids and capability removal carry the cross-job process checks. There is no
+  blanket denial of tracing, memory calls or socket creation within a job.
+- **Residual access.** Jobs share the network namespace. They can open listeners and contact
+  localhost (including Node), other listening jobs and the Action service. The network's
+  `isolated` gateway mode (Engine 28+) gives it no host address, so host services are out of
+  reach. Cargo offline mode does not constrain user code.
+  The internal network limits direct egress. It does not authenticate clients. Keep host
+  control sockets out of the container. Never infer a trusted Action from a local address.
+- **Review condition.** Validate all requests, keep workspace writes and credentials in the
+  Action, and check reachable services independently enforce authorization for privileged
+  operations. If only the Action may trigger work, authenticate that caller or isolate
+  job networking before enabling the routes. If zero IP access is required, retain a
+  per-job filter or equivalent isolation. Revisit on topology, trust or runtime changes.
 
 #### Resource policy
 
@@ -857,10 +1002,32 @@ Verify restrictions in the running image, including descendants.
 - **Rejected.**
   - bubblewrap, nsjail and firejail need namespaces, which means a weaker seccomp profile or
     `CAP_SYS_ADMIN` inside Docker.
-  - setpriv plus prlimit alone gives no network block.
+  - setpriv plus prlimit alone would still need job identity and capability validation.
   - A container per build is out of scope.
 - **Limitations.** Jobs share the kernel. Unix sockets remain available. Node holds the four
   supervisor capabilities. A saturated container can delay unrelated jobs.
+
+### Build worker pipes (D13, proposed for review)
+
+Use the existing standard streams. No worker HTTP endpoint, extra descriptor or manifest
+in job-writable scratch. The 2.5 Action payloads stay unchanged.
+
+- **Input.** Node invokes the image's `fprime-project-build --job` through 2.10b. Write one
+  bounded JSON object to stdin and close it. Send `repo` (the path Node resolved in 2.14),
+  `sequencePath` and `dictionaryHash`. Python derives all writable paths from the fresh cwd.
+- **Result.** Reserve stdout for newline-delimited JSON. After resolving Git, Python flushes
+  `{"commit":"<full object id>"}` before extraction or compilation. Node validates and records
+  that id once. Expect one final record, either `{"wasmBase64":"…"}` after verification or
+  `{"error":"…","message":"…"}` using a known 2.5 error code. A failure before pinning sends
+  just the error. A later failure cannot replace the stored id. Tool children must never
+  inherit the result stream as stdout.
+- **Logs.** Consume Git data privately in Python. Forward compiler output and other tool
+  messages to stderr. Node drains it concurrently, translates diagnostics and bounds the
+  retained log. Treat log text as data, never as a status, file path to open or source id.
+- **Acceptance.** Treat worker output as untrusted. Bound records before parsing and check
+  the encoded and decoded artifact sizes. Require exactly one valid pin and success record,
+  complete stdout, a zero exit and successful cleanup. Discard bytes on any failure. The
+  recorded id identifies the selected tree. It cannot attest to every input used by user code.
 
 ### Workspace access over a read-only mount (D2–D4)
 
@@ -876,9 +1043,9 @@ Verify restrictions in the running image, including descendants.
   tree, but reads take no lock: a reader can see a half-applied multi-file mutation, and a file being
   copied can be read partly written.
 - **Build: from a snapshot of HEAD, not the live tree.**
-  - Resolve `HEAD` once and run `git archive <sha>` into a new directory. Discover the project
-    and check its dictionary there. Run `fprime-project-build` with private target and output
-    directories. Return the same sha, then clean up even on failure or cancellation.
+  - Inside `fprime-project-build`, resolve `HEAD` once, report the id to Node and stream
+    `git archive <sha>` into fresh scratch. Discover the project and check its dictionary there.
+    Compile and verify in the same job. Node returns the recorded sha and owns cleanup (D13).
   - **Option 1 for alpha.** Compile external dependencies once when building the image. Copy
     them into each fresh target with timestamps intact. Build project code, generated dictionary
     bindings and the selected sequence locally. Never copy user output back into the image cache.
@@ -911,7 +1078,7 @@ Verify restrictions in the running image, including descendants.
   - `Cargo.lock`: every cargo run passes `--locked` (build, and rust-analyzer's `check.extraArgs` and
     `cargo.extraArgs`), so a missing or stale lock is a clear "lock file needs to be updated" error instead
     of an attempted write. A stale lock is fixed in the workspace (regenerate through an Action).
-  - `out/`: the service always passes `--out` outside the mount.
+  - `out/`: the Python worker uses a fresh output directory in scratch.
   - Init writes only in scratch.
   - A startup probe writes to the mount and requires `EROFS`, so a deployment that mounts it read-write
     fails fast instead of risking stray writes. (Were one to land anyway, the workspace server treats
@@ -974,7 +1141,7 @@ Checked against 0.2.0-rc.7 source and release notes, not built.
 - **`fprime-project-build` (Step 7):** publish `<name>.sym` beside `<name>.wasm` (same verify-then-rename),
   and re-check `verify`'s arguments and exit status. The CRC section changes every artifact's bytes, so
   re-take any recorded hashes.
-- **Build response (Step 2.5):** with the `.sym` published, `BuildSuccess` needs a `symBase64` beside
+- **Build response (D13 and Step 2.5):** the worker result and `BuildSuccess` will need `symBase64` beside
   `wasmBase64`, and the Build Action writes both.
 - **Restriction profiles (Step 5):** change the tag in `PROFILES_URL`. The three files at `v0.2.0-rc.7` are
   byte-identical to 0.1.10's, so the checksums stay.
@@ -983,6 +1150,8 @@ Checked against 0.2.0-rc.7 source and release notes, not built.
 
 - [ ] Workspace store on a remote or network filesystem: inotify across hosts doesn't work, so
       rust-analyzer would need polling or a client-side watcher (D2)
+- [ ] D14 — revisit per-job network and process filtering before expanding service access
+      or using a different container runtime. Check the deployed profile and exposed peers.
 - [ ] Post-alpha (D1) — evaluate moving privileged operations out of the HTTP-facing Node
       service into a smaller supervisor. Revisit stronger process containment and isolation of
       builds from live workspace reads if stricter reproducibility is needed.

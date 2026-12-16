@@ -64,7 +64,14 @@ function deadline(ms: number): express.RequestHandler {
     // req and res. res.locals is Express's per-request slot for that, so the handler reads it from there.
     res.locals.signal = controller.signal;
     const timer = setTimeout(() => {
+      if (res.writableFinished || res.destroyed) return;
       controller.abort(new Error("request deadline passed"));
+      // The response has started (e.g. a large body still draining to a slow client): a 504 now would throw
+      // ERR_HTTP_HEADERS_SENT from this timer and take down the process. Cut the connection instead.
+      if (res.headersSent) {
+        res.destroy();
+        return;
+      }
       // Close the connection too, so a client still uploading stops.
       res.status(504).set("Connection", "close").json(errorBody("TIMEOUT", `no response within ${ms} ms`));
     }, ms);

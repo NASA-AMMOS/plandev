@@ -100,6 +100,16 @@ describe("JSON routes", () => {
     assert.match(String(await aborted), /deadline/);
   });
 
+  it("closes a partial response if the deadline passes after headers were sent", async () => {
+    const fast = createApp({ init: echo, deadlineMs: 50 });
+    // Start a response and leave it open, without relying on a large payload or a slow client.
+    const server = http.createServer((req, res) => {
+      res.write("partial");
+      fast(req, res);
+    });
+    await assert.rejects(request(server).post("/init").send({ wait: true }).timeout(2000), { code: "ECONNRESET" });
+    assert.match(String(await aborted), /deadline/);
+  });
 });
 
 describe("parsePort", () => {

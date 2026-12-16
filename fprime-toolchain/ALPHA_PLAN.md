@@ -184,15 +184,16 @@ accepted the verified artifact. Compilation and verification alone are insuffici
         bodies). Constants, no env settings: 32 MiB (Express's default 100 KB would refuse MathDeployment)
         and 15 min. The deadline runs from the first byte, so it covers a slow upload. The signal, passed
         through `res.locals`, aborts on the deadline (504 `TIMEOUT`, `Connection: close`) or when the
-        response closes unfinished (client gone). Errors: `INVALID_REQUEST` with the reader's status
-        (400 unreadable JSON, 413 oversized) or 400 for the handler's `InvalidRequest`; 500 `INTERNAL`
+        response closes unfinished (client gone). If the deadline passes after the response started
+        (a large body still draining), it destroys the connection rather than sending a 504.
+        Errors: `INVALID_REQUEST` with the reader's status (400 unreadable JSON, 413 oversized) or 400 for the handler's `InvalidRequest`; 500 `INTERNAL`
         (logged). A parse error is never logged or echoed: its message quotes the body and body-parser
         attaches all of it. `MALFORMED_JSON` and `PAYLOAD_TOO_LARGE` dropped from `ERROR_CODES`: the only
         client is our Action.
   - [x] Test chunked input over the limit, invalid JSON, disconnect before completion and a
         normal response. Use a test handler. No real toolchain subprocess yet.
-        Also the timeout; the invalid JSON test checks nothing is logged. `npm run build` and `npm test`
-        (22 tests) pass.
+        Also the timeout, and a timeout after headers were sent (connection reset); the invalid JSON test
+        checks nothing is logged. `npm run build` and `npm test` (23 tests) pass.
   - Known limit: on an oversized body body-parser reads the rest off and discards it before
     answering 413, so an endless chunked upload holds the connection until the deadline.
     Memory stays bounded. Respond and close at the limit if that matters.

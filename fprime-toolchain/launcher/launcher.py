@@ -1,6 +1,6 @@
 """Restricts itself, then execs one job command in its place.
 
-    /usr/bin/python3 -I -S launcher.py [--max-processes N] -- PROGRAM [ARG...]
+    /usr/bin/python3 -I -S launcher.py [--max-processes N] [--cwd DIR] -- PROGRAM [ARG...]
 
 It replaced 2.7's Rust launcher, fprime-sandbox (D14). The service will start it as a job's leased
 uid/gid from /opt/fprime/launcher.py. -I ignores PYTHON* variables, the user site directory and
@@ -10,8 +10,10 @@ job's environment or cwd holds.
 It refuses to run as root (any uid or gid 0), with supplementary groups, with effective or permitted
 capabilities or without no_new_privs, which the Compose policy sets (`no-new-privileges:true`). With
 no_new_privs, exec never grants privileges (no setuid binaries, no file capabilities), so these checks
-stay true for everything the job starts. It sets RLIMIT_CORE to 0 and RLIMIT_NPROC to N (default 4096),
-soft and hard, and leaves the file-size limit alone. It then execs PROGRAM, an absolute path, with ARGs,
+stay true for everything the job starts. With --cwd it then changes to DIR, an absolute path, as the
+job's uid: Node can't make a 0700 job directory spawn's cwd, since libuv changes directory before it
+drops root, and the service's root has no DAC_OVERRIDE. It sets RLIMIT_CORE to 0 and RLIMIT_NPROC to N
+(default 4096), soft and hard, and leaves the file-size limit alone. It then execs PROGRAM, an absolute path, with ARGs,
 the environment it was started with and the inherited descriptors, keeping its pid and process group.
 
 Python changes two things at startup that a job must not inherit, so this undoes them before exec: it
@@ -100,15 +102,21 @@ def check_process():
 
 
 def parse(argv):
-    """Returns (max_processes, program, args) from the arguments after the script name."""
+    """Returns (max_processes, cwd or None, program, args) from the arguments after the script name."""
     max_processes = DEFAULT_MAX_PROCESSES
+    cwd = None
     argv = iter(argv)
     while (arg := next(argv, None)) != '--':
         if arg is None:
             raise Refused('expected -- PROGRAM')
+        value = next(argv, '')
+        if arg == '--cwd':
+            if not value.startswith('/'):
+                raise Refused('--cwd needs an absolute path')
+            cwd = value
+            continue
         if arg != '--max-processes':
             raise Refused(f'unknown option {arg!r}')
-        value = next(argv, '')
         if not re.fullmatch('[0-9]+', value) or int(value) == 0:
             raise Refused('--max-processes needs a positive integer')
         max_processes = int(value)
@@ -117,7 +125,7 @@ def parse(argv):
         raise Refused('expected PROGRAM after --')
     if not program.startswith('/'):
         raise Refused('PROGRAM must be an absolute path')
-    return max_processes, program, list(argv)
+    return max_processes, cwd, program, list(argv)
 
 
 def set_limit(name, resource_id, value):
@@ -140,8 +148,13 @@ def original_environ():
 
 def main(argv):
     try:
-        max_processes, program, args = parse(argv)
+        max_processes, cwd, program, args = parse(argv)
         check_process()
+        if cwd is not None:
+            try:
+                os.chdir(cwd)
+            except (OSError, ValueError) as e:
+                raise Refused(f'changing to {cwd!r}: {e}') from None
         env = original_environ()
         set_limit('RLIMIT_CORE', resource.RLIMIT_CORE, 0)
         set_limit('RLIMIT_NPROC', resource.RLIMIT_NPROC, max_processes)

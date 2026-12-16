@@ -8,7 +8,7 @@ each reviewed in 10–30 minutes. Each commit leaves the build and tests green.
 decisions or findings, and set "Next up". It is the hand-off between work sessions. This file is for the
 alpha branches only; remove it before anything merges to `develop`.
 
-**Next up:** 2.10a. 2.9 (uid/gid leases and job directories) done 2026-12-16.
+**Next up:** 2.10b. 2.10a (launcher `--cwd`) built 2026-12-16, uncommitted.
 D13 puts the build workflow in Python. D14 uses a standard-library Python launcher and
 Docker's default seccomp profile for the alpha. The launcher language and the network policy
 are independent decisions. The Compose smoke test in 2.12b is still required.
@@ -372,13 +372,23 @@ D13 proposes the worker pipe contract.
     with a stub chown, and as root under D1's capabilities and `no-new-privileges` in
     `node:24.18.0-bookworm-slim` (real chown; owner and gid checked; Node gets `EACCES` writing into a
     handed-over directory). New CI step in `fprime-toolchain-service-tests` runs the latter. 33 pass.
-- [ ] **2.10a. Enter scratch after dropping privileges** (`launcher.py`, 10–15 min)
-  - [ ] Add `--cwd /abs/DIR` to the launcher (absolute only). It changes directory after the
+- [x] **2.10a. Enter scratch after dropping privileges** (`launcher.py`, 10–15 min)
+  - [x] Add `--cwd /abs/DIR` to the launcher (absolute only). It changes directory after the
         privilege checks, as the job uid, and fails closed (125) on error. Why: libuv `chdir`s
         before `setuid`, so as root without `DAC_OVERRIDE`/`DAC_READ_SEARCH` a 0700 job directory
         as `spawn`'s cwd fails with EACCES.
-  - [ ] Test the resulting cwd, a relative argument and a missing or inaccessible directory.
+  - [x] Test the resulting cwd, a relative argument and a missing or inaccessible directory.
         Keep the 2.7 invocation valid when the option is omitted.
+  - Done: `launcher.py [--max-processes N] [--cwd DIR] -- PROGRAM`. Options in either order; a repeat
+    overrides, as `--max-processes` already did. The `chdir` runs right after `check_process`, before
+    the limits; any `OSError`/`ValueError` (e.g. a NUL) refuses with 125. The environment is unchanged
+    (no `PWD` update: 2.10b's allowlist leaves `PWD` out). Tests: empty, relative, missing and
+    non-directory `--cwd` (and one without a value) added to the invalid-settings cases; a new case
+    starts the launcher in `/` with `--cwd` to a 0700 directory owned by the job uid (`/bin/pwd` prints
+    it) and then to the same directory at mode 0 (125, `Permission denied`, nothing ran). The existing
+    cases run without `--cwd`. In `rust:1.100.0-bookworm` with `no-new-privileges`: 17 pass as root,
+    also under `-O`; 15 pass and 2 skip as 65534. Not reproduced here: the libuv `EACCES` itself
+    (the test container's root has `DAC_OVERRIDE`); 2.10b's D1-capability test covers that path.
 - [ ] **2.10b. Spawn one job entry point** (`service/`, 20–30 min)
   - [ ] Spawn `/usr/bin/python3 -I -S /opt/fprime/launcher.py` with an argv array, leased
         uid/gid, detached process group, trusted spawn cwd `/` and `--cwd <job-dir>`.

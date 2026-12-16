@@ -127,6 +127,11 @@ class Launcher(unittest.TestCase):
             ['--max-procs', '10', '--', '/bin/echo', 'ran'],  # unknown option
             ['--', 'echo', 'ran'],  # relative PROGRAM
             ['--max-processes', '+1', '--', '/bin/echo', 'ran'],  # not plain digits
+            ['--cwd'],  # option without a value
+            ['--cwd', '', '--', '/bin/echo', 'ran'],  # empty
+            ['--cwd', 'tmp', '--', '/bin/echo', 'ran'],  # relative
+            ['--cwd', '/no/such/dir', '--', '/bin/echo', 'ran'],  # missing
+            ['--cwd', '/etc/hostname', '--', '/bin/echo', 'ran'],  # not a directory
         ]:
             with self.subTest(args):
                 code, out, err = launch(args)
@@ -169,6 +174,22 @@ class Launcher(unittest.TestCase):
         p.stdout.readline()
         p.stdout.close()
         self.assertEqual(p.wait(timeout=10), -signal.SIGPIPE)
+
+    def test_changes_to_a_private_directory_as_the_job(self):
+        # As the service will: a 0700 directory only the job's uid can enter, the launcher started in /.
+        with tempfile.TemporaryDirectory() as parent:
+            os.chmod(parent, 0o755)
+            job = os.path.realpath(os.path.join(parent, 'job'))
+            os.mkdir(job, 0o700)
+            if ROOT:
+                os.chown(job, NOBODY, NOBODY)
+            code, out, err = launch(['--cwd', job, '--', '/bin/pwd'], cwd='/')
+            self.assertEqual((code, out, err), (0, f'{job}\n'.encode(), ''))
+            # One the job's uid can't enter: refused, nothing runs.
+            os.chmod(job, 0)
+            code, out, err = launch(['--cwd', job, '--', '/bin/echo', 'ran'], cwd='/')
+            self.assertEqual((code, out), (125, b''), err)
+            self.assertIn('Permission denied', err)
 
     @unittest.skipUnless(ROOT, 'needs root')
     def test_refuses_root_and_gid_0(self):

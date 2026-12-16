@@ -1,20 +1,36 @@
 # Optional F Prime toolchain service, layered on the root docker-compose.yml. Paths resolve from the repo
 # root (the first file's directory, or pd's --project-directory). Compose checks the whole merged file,
 # so the root .env must exist even to start only this service (copy .env.template and fill it in).
+# deployment/docker-compose.yml names its network plandev_net: list that instead of `default` below.
 #
 #   docker compose -f docker-compose.yml -f fprime-toolchain/docker-compose-fprime.yml up -d --build --wait fprime_toolchain
 #
 # Smoke test from the Action server, the service's only intended client (no toolchain port is published):
 #
 #   docker compose -f docker-compose.yml -f fprime-toolchain/docker-compose-fprime.yml exec plandev_action \
-#     node -e "fetch('http://fprime_toolchain:27191/health').then(r => r.text()).then(console.log)"
+#     node -e "fetch(process.env.PUBLIC_ACTION_FPRIME_TOOLCHAIN_URL + '/health').then(r => r.text()).then(console.log)"
 #
-# Alpha smoke-test cut of 2.28. Still to come in 2.28: the workspace mount, scratch, and D1's capabilities
-# and resource limits.
+# Container policy is D1 in ALPHA_PLAN.md. Limits are generous defaults, overridable from .env; scratch is
+# tmpfs, so a restart starts clean, and its pages count against FPRIME_TOOLCHAIN_MEMORY.
 services:
   fprime_toolchain:
     build: ./fprime-toolchain
+    # Root inside the container only to hand each job its own uid (SETUID, SETGID), give it scratch (CHOWN)
+    # and stop it (KILL). No DAC_OVERRIDE or FOWNER: Node can't read or delete job-owned files.
+    user: "0:0"
+    read_only: true
     init: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    cap_add: [SETUID, SETGID, CHOWN, KILL]
+    volumes: ["workspace_file_store:/ws:ro"]
+    # exec: build scripts, proc-macro hosts and the project's .cargo/wasm-link run from scratch.
+    tmpfs:
+      - /scratch:size=${FPRIME_SCRATCH_SIZE:-4g},mode=0711,exec
+      - /tmp:size=64m,mode=1777
+    mem_limit: ${FPRIME_TOOLCHAIN_MEMORY:-8g}
+    cpus: ${FPRIME_TOOLCHAIN_CPUS:-4}
+    pids_limit: ${FPRIME_TOOLCHAIN_PIDS:-8192}
     networks: [fprime_toolchain]
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://localhost:27191/health').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
@@ -23,6 +39,8 @@ services:
       start_interval: 1s
     restart: unless-stopped
   plandev_action:
+    environment:
+      PUBLIC_ACTION_FPRIME_TOOLCHAIN_URL: http://fprime_toolchain:27191
     # Listing any network drops the implicit default, so keep it explicitly.
     networks: [default, fprime_toolchain]
 

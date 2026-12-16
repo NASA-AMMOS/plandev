@@ -8,7 +8,7 @@ each reviewed in 10–30 minutes. Each commit leaves the build and tests green.
 decisions or findings, and set "Next up". It is the hand-off between work sessions. This file is for the
 alpha branches only; remove it before anything merges to `develop`.
 
-**Next up:** 2.8. 2.4's PR check (a failing
+**Next up:** 2.8. Test 2.8 onward in the full-stack rig too (pd stack `fprime-alpha`, see 2.28). 2.4's PR check (a failing
 test fails the job) waits for the first push of the M2 branch. The M2 branch
 `feat/fprime-rust-alpha-m2-toolchain-service` is stacked on the M1 tip (`cbb046890` and earlier), so its
 PR waits for M1 to merge into `feat/fprime-rust-alpha`.
@@ -253,11 +253,17 @@ accepted the verified artifact. Compilation and verification alone are insuffici
     container and its jobs. Scratch on a size-capped tmpfs makes restart clean (recommended; memory
     must cover concurrent ~100 MB+ targets). A persistent scratch volume instead needs a startup
     sweep through job-uid helpers, since Node lacks `DAC_OVERRIDE` for 0700 job directories.
+    2.28 now provisions the tmpfs (`/scratch`, root-owned 0711, exec, 4g default), so take that unless
+    review says otherwise. Checked there: Node can create and chown job dirs, can't read or remove them;
+    the job uid empties its own. Size the container memory limit for scratch plus processes.
 - [ ] **2.10. Run a fixed command as the assigned uid** (20–30 min)
   - [ ] Add a Node runner using `spawn` with an absolute launcher path, argv array, uid/gid,
         detached process group, explicit cwd and an environment allowlist. Set private `HOME`,
         `TMPDIR`, Cargo paths and offline mode. Use a closed list of commands.
         Use this runner for filesystem work inside user directories, including copy-out.
+        From 2.28's run: `HOME`, `TMPDIR` and `CARGO_TARGET_DIR` must be in the job dir (`/` is
+        read-only, `/tmp` is noexec and 64m). `CARGO_HOME` can stay `/usr/local/cargo`: offline
+        vendored builds never write to it.
   - [ ] Inspect a launched child and grandchild. Check the leased uid/gid, no supplementary
         groups, zero effective capabilities, expected cwd, only intended descriptors and no
         sentinel secret. Test argv boundaries, spawn failure, non-zero exit and both streams.
@@ -280,6 +286,8 @@ accepted the verified artifact. Compilation and verification alone are insuffici
     `.dockerignore` keeps the host `node_modules` out. Checked: M1 init + build of the Ref dictionary's
     starter still pass in the `service` image as uid 1000 and as root. Still open: the launcher, the
     rest below.
+    The image keeps `USER 1000:1000` for a plain `docker run`; the Compose overlay sets D1's
+    `user: "0:0"`, which is what Node needs to lease uids (2.28).
   - [ ] Build the launcher and service in stages. Add Node 24, the launcher and compiled service
         to the M1 image. Retain the local init and build commands. Check Git and archive tools are
         present. Leave deployment opt-in.
@@ -411,31 +419,62 @@ accepted the verified artifact. Compilation and verification alone are insuffici
 ### Deployment and existing PlanDev services
 
 - [ ] **2.28. Add an optional Compose override** (20–30 min)
-  - Started early for smoke tests (`fprime-toolchain/docker-compose-fprime.yml`; `bb3fcf902`, `d792a1958`):
-    `fprime_toolchain` builds `fprime-toolchain/Dockerfile`'s default `service` target (see 2.12), with
-    `init`, a Node `fetch` healthcheck, no published port and an `internal` `fprime_toolchain` network
-    that `plandev_action` joins alongside `default`. No `container_name`, so pd stacks don't collide.
-    Needs the root `.env` (Compose interpolates the whole merged file). Checked in a throwaway project:
-    healthy, `/health` answers from a container on the network, no egress, uid 1000, toolchain on the
-    PATH, `plandev_action` keeps `default`. Not yet run inside a full stack (`exec plandev_action`).
-  - [ ] Attach the toolchain only to a private internal network shared with `plandev_action`.
+  - Pulled forward so 2.8–2.27 are built and tested against the real Compose settings
+    (`fprime-toolchain/docker-compose-fprime.yml`; first cut `bb3fcf902`, `d792a1958`; full container
+    policy 2026-12-15, uncommitted). `fprime_toolchain` builds the Dockerfile's default `service` target
+    (2.12). No `container_name`, so pd stacks don't collide. Needs the root `.env` (Compose interpolates
+    the whole merged file).
+    - **Full-stack test rig:** pd stack `fprime-alpha` (slot 11, `--empty`, project `pd-fprime-alpha`)
+      on this worktree, with the overlay in its registry `extraComposeFiles`. `pd stack up fprime-alpha
+      --build` rebuilds the toolchain image. Toolchain container: `pd-fprime-alpha-fprime_toolchain-1`;
+      workspace volume: `pd-fprime-alpha_workspace_file_store`.
+    - **Settings now in the overlay:** D1's block verbatim (`user: "0:0"`, read-only root, init,
+      no-new-privileges, `cap_drop: [ALL]`, `cap_add: [SETUID, SETGID, CHOWN, KILL]`);
+      `workspace_file_store:/ws:ro`; tmpfs `/scratch` (`mode=0711,exec`, `FPRIME_SCRATCH_SIZE`, default
+      4g) and `/tmp` (64m; Docker mounts it noexec); `mem_limit` `FPRIME_TOOLCHAIN_MEMORY` (8g), `cpus`
+      `FPRIME_TOOLCHAIN_CPUS` (4), `pids_limit` `FPRIME_TOOLCHAIN_PIDS` (8192), all from `.env`.
+      `plandev_action` gets `PUBLIC_ACTION_FPRIME_TOOLCHAIN_URL=http://fprime_toolchain:27191`.
+    - **Checked in the full stack (2026-12-15):** healthy; `/health` answers from `plandev_action`
+      through the env URL, which still reaches the workspace service and Hasura. Gateway, workspace,
+      Hasura and sequencing containers can't resolve `fprime_toolchain`. No egress. Node is uid 0 with
+      `CapEff`/`CapPrm`/`CapBnd` = `0xe1` (exactly CHOWN, KILL, SETGID, SETUID) and `NoNewPrivs: 1`; a
+      uid-2000 process has zero capabilities. The toolchain's env has no credentials. `/` and `/ws` are
+      `EROFS` even for root. `/scratch` is `nosuid,nodev` but exec. The root `docker-compose.yml` is
+      unchanged.
+    - **D1 flow by hand (stand-ins for 2.9–2.11b, via `docker exec`):** root creates `/scratch/j1` 0700
+      and chowns it to 2000 (CHOWN works without `DAC_OVERRIDE`). As uid 2000, MathDeployment
+      `fprime-project-init` + `fprime-project-build --out` pass offline in ~11 s. Then from a committed
+      repo on the volume: `git -c safe.directory=… rev-parse` / `archive <sha> | tar x` into scratch and
+      a `--locked` build pass too. Root can't list, `du` or remove the job dir; uid 2001 can't read it.
+      The job uid empties its own dir, then root `rmdir`s it. Root kills a uid-2000 process (KILL).
+      A MathDeployment target is 98 MB of tmpfs, charged to the container's memory (376 → 277 MiB
+      after deletion).
+  - [x] Attach the toolchain only to a private internal network shared with `plandev_action`.
         Keep the Action server's existing connections, including the workspace service. Set
         `PUBLIC_ACTION_FPRIME_TOOLCHAIN_URL` on the Action service. Publish no toolchain port.
         Name the target Compose file: the root one uses the implicit `default` network and
         `deployment/` uses `plandev_net`. Adding a network drops the implicit `default`, so list
         the existing one explicitly on `plandev_action`.
+        Targets the root file; its header says to list `plandev_net` for `deployment/`.
   - [ ] Mount `workspace_file_store:/ws:ro`, provision bounded writable scratch that supports
         build executables, and apply D1's read-only root, capabilities, no-new-privileges, init
         and resource limits. Test merged `docker compose config`, health from the Action service,
         and an offline build. Verify the toolchain has no workspace or DB credentials and
         neither route is exposed through the gateway. Check the base stack stays unchanged.
+        All done and checked above except the offline build *through the service*, which waits
+        for `POST /build` (2.26/2.27).
   - [ ] Inspect the running supervisor and child under the actual Compose settings. Require
         exactly D1's four effective capabilities on Node and zero on job processes. Run the
         cleanup tests without filesystem overrides. Document configurable defaults and confirm
         a representative heavy build fits. Avoid per-user quotas and request throttling.
-  - Decide here: Action concurrency. Compose sets `ACTION_WORKER_NUM` and
-    `ACTION_MAX_WORKER_NUM` to 1, so one build blocks every other Action. Raise it in the
-    override or record it as an alpha limitation.
+        Node's four capabilities: checked. Children launched by the real runner (2.10), the
+        launcher's seccomp policy (2.8) and the cleanup tests (2.11b) are rechecked here once built.
+        A heavy build and final defaults wait for 2.12's measurements.
+  - Action concurrency (D12, decided 2026-12-15): the alpha keeps `ACTION_WORKER_NUM` and
+    `ACTION_MAX_WORKER_NUM` at 1, so the overlay leaves them alone and one build blocks every other
+    Action (a known limitation). The toolchain service and the F Prime Actions are still built for
+    concurrent requests and tested with at least 2 workers (2.12, 2.19b, 2.36b): set them in a
+    test-only override or the pd stack's own file, not in this overlay.
 - [ ] **2.29. Document the service** (`README.md`, 10–15 min)
   - [ ] Give exact build, opt-in startup, smoke test and teardown commands. Document request
         fixtures, environment, limits, logs, scratch lifetime, commit selection and errors.
@@ -534,7 +573,7 @@ test each new entry point in its own commit. Use the Actions API version from 2.
   - [ ] Cover deletion after lookup, an unrelated save and a source save during compilation.
         If the first PUT preserves the original bytes, the second PUT may also succeed.
         Use a controlled barrier, never sleeps. Verify each result identifies its source commit.
-        Two runs need `ACTION_MAX_WORKER_NUM` of at least 2 in the test setup (see 2.28).
+        Two runs need `ACTION_MAX_WORKER_NUM` of at least 2 in the test setup (D12, see 2.28).
 - [ ] **2.37. Ship the F Prime Sync Dictionary Action** (15–25 min)
   - [ ] Take an initialized project folder. Read the current parcel and existing
         `dictionary/commands.json`. Report no change if identical, otherwise replace only that
@@ -611,6 +650,7 @@ test each new entry point in its own commit. Use the Actions API version from 2.
 | D9 | binaryen `version_132`, matching fprime-wasm 0.1.10's CI; drop the step when moving to fprime-wasm 0.2, which embeds 133 | Approved |
 | D10 | Milestone branches off `feat/fprime-rust-alpha` per repo; PRs into the alpha branch | Adopted |
 | D11 | Stay on fprime-wasm 0.1.10 with two `fprime_macros` patches; move to 0.2 soon after it is final, tracking what changes in "Moving to fprime-wasm 0.2" | Approved |
+| D12 | Ship the alpha with one Action worker (`ACTION_MAX_WORKER_NUM` 1). Build the toolchain service and F Prime Actions for concurrency anyway, and test them with at least 2 workers. Multi-worker Actions in general need attention outside the F Prime work. | Decided 2026-12-15 |
 
 ## Findings
 
@@ -938,3 +978,5 @@ Checked against 0.2.0-rc.7 source and release notes, not built.
 - [ ] Move to fprime-wasm 0.2 (see "Moving to fprime-wasm 0.2")
 - [ ] Parser selection: an env var vs. auto-detecting F Prime and AMPCS (decide at deployment)
 - [ ] Pin the base image by digest instead of tag?
+- [ ] Action server concurrency in general, outside the F Prime work: what needs fixing before
+      PlanDev runs more than one Action worker. Then raise the alpha's limit of 1 (D12).

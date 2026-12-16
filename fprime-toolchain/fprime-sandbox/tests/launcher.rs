@@ -150,3 +150,29 @@ fn refuses_root() {
     assert_eq!((code, out.as_str()), (125, ""), "{err}");
     assert!(err.contains("root"), "{err}");
 }
+
+/// A non-root job still holding a supplementary group is refused, and PROGRAM never runs.
+#[test]
+fn refuses_supplementary_groups() {
+    if !is_root() {
+        eprintln!("skipped: needs root");
+        return;
+    }
+    // Not sandbox(): Command's uid() clears supplementary groups. Switch to nobody by hand instead, keeping
+    // one extra group (100, `users`). The order matters: only root may set groups and its gid.
+    let mut command = Command::new(SANDBOX);
+    command.args(["--", "/bin/echo", "ran"]);
+    // SAFETY: only async-signal-safe calls between fork and exec.
+    unsafe {
+        command.pre_exec(|| {
+            let groups = [100 as libc::gid_t];
+            if libc::setgroups(1, groups.as_ptr()) != 0 || libc::setgid(NOBODY) != 0 || libc::setuid(NOBODY) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let (code, out, err) = run(&mut command);
+    assert_eq!((code, out.as_str()), (125, ""), "{err}");
+    assert!(err.contains("supplementary groups"), "{err}");
+}

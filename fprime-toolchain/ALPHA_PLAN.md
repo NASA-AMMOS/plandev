@@ -201,22 +201,26 @@ accepted the verified artifact. Compilation and verification alone are insuffici
 ### Subprocesses and scratch space
 
 - [x] **2.7. Add the launcher and resource limits** (`fprime-sandbox/`, 20–25 min; reviewed)
-  - [x] Add a small Linux Rust binary and lockfile. Refuse root or effective capabilities.
+  - [x] Add a small Linux Rust binary and lockfile. Refuse root, supplementary groups, or effective
+        or permitted capabilities.
         Disable core dumps and set a generous configurable process limit per job uid. Leave
         the file-size limit unset by default. Fail before exec if a required restriction fails.
         `fprime-sandbox [--max-processes N] -- /abs/PROGRAM [ARG...]`, one dependency (`libc`;
         2.8's `seccompiler` uses it too), `compile_error!` off Linux. Refuses uid or gid 0 (real or
-        effective) and a non-zero `CapEff` from `/proc/self/status` (fails closed if unreadable). Sets
-        `RLIMIT_CORE` 0 and `RLIMIT_NPROC` N (default 4096; counts threads), soft = hard, then execs in
+        effective), any supplementary group other than its own gid (Node's spawn ignores a failed
+        `setgroups`), and a non-zero `CapEff` or `CapPrm` from `/proc/self/status` (fails closed if a field
+        is missing or unreadable). Sets `RLIMIT_CORE` 0 and `RLIMIT_NPROC` N (default 4096; counts threads), soft = hard, then execs in
         place, so the job's exit status is the launcher's. Its own failures exit 125 (nothing ran),
         126 not executable, 127 not found, as env(1) does. PROGRAM must be absolute: no PATH lookup.
         No file-size option: add one if measurements call for it.
   - [x] Use a test child to inspect limits, argv and exit status. Exercise invalid settings,
         a failed limit and a missing executable. Keep it out of the service until 2.8.
-        `tests/launcher.rs` (6 tests), /bin/sh as the child. Run as root in `rust:1.100.0-bookworm`
+        `tests/launcher.rs` (7 tests) plus 2 unit tests of the `/proc/self/status` check, /bin/sh as the
+        child. Run as root in `rust:1.100.0-bookworm`
         (locally via `docker run`, see `src/main.rs`; CI job `fprime-sandbox-tests`): the launcher runs as
         nobody, and root and gid 0 are checked as refused. A failed limit: a lowered hard
-        `RLIMIT_NPROC` the launcher can't raise. Also passes as non-root (the root test skips).
+        `RLIMIT_NPROC` the launcher can't raise. A supplementary group, set by hand before dropping to
+        nobody, is refused. Also passes as non-root under `docker --user` (the root-only tests skip).
         Not tested: the capabilities refusal alone (as root, uid 0 is refused anyway; a non-root
         process with ambient capabilities is awkward to set up). Revisit in the 2.12 image tests.
 - [ ] **2.8. Cut jobs off from the network and from other processes** (D1 syscall policy, 20–30 min)

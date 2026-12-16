@@ -2,11 +2,11 @@
 //!
 //!   fprime-sandbox [--max-processes N] -- PROGRAM [ARG...]
 //!
-//! The toolchain service spawns this as the job's leased uid/gid. It refuses to run as root (uid or gid 0)
-//! or with any effective capability. It disables core dumps (RLIMIT_CORE 0) and caps the job uid's processes
-//! and threads at N (RLIMIT_NPROC, default 4096), both soft and hard, so the job cannot raise them. It leaves
-//! the file-size limit alone. It then execs PROGRAM, an absolute path, with ARGs, the inherited environment
-//! and the inherited descriptors.
+//! The toolchain service spawns this as the job's leased uid/gid. It refuses to run as root (uid or gid 0),
+//! with supplementary groups or with effective or permitted capabilities. It disables core dumps
+//! (RLIMIT_CORE 0) and caps the job uid's processes and threads at N (RLIMIT_NPROC, default 4096), both
+//! soft and hard, so the job cannot raise them. It leaves the file-size limit alone. It then execs PROGRAM,
+//! an absolute path, with ARGs, the inherited environment and the inherited descriptors.
 //!
 //! Exit status: PROGRAM's own once exec'd. Otherwise, as env(1) and docker do, 125 if the launcher refused
 //! or a restriction failed (PROGRAM never ran), 126 if PROGRAM can't be executed, 127 if it doesn't exist.
@@ -28,7 +28,9 @@
 //!   both to the same value makes a limit permanent for the job.
 //! - Capabilities (`man capabilities`) split root's powers into separate privileges, such as changing
 //!   user ids or killing other users' processes. The effective set is the one the kernel checks right
-//!   now. A job must hold none.
+//!   now. The permitted set contains the powers the process can make effective. Both must be empty.
+//! - Supplementary groups are extra group ids a process holds besides its gid, each granting that group's
+//!   file permissions. A job must hold none, so only its leased gid applies.
 //!
 //! Notes on the Rust in this file:
 //!
@@ -92,18 +94,35 @@ fn parse(mut argv: impl Iterator<Item = OsString>) -> Result<Job, String> {
     Ok(Job { max_processes, program, args: argv.collect() })
 }
 
-/// The process's effective capabilities as a bit mask (0 means none).
+/// Checks `status`, the text of /proc/self/status, for no supplementary groups other than `gid` (which
+/// grants nothing extra; `docker --user U:G` lists it) and no effective or permitted capabilities.
 ///
-/// The kernel publishes them in /proc/self/status, a text file describing the reading process, as a line
-/// like `CapEff:	0000000000000000` (hexadecimal, one bit per capability). If the file or line can't be
-/// read the result is an error, so the launcher refuses to run rather than assume there are none.
-fn effective_capabilities() -> Result<u64, String> {
-    let status = std::fs::read_to_string("/proc/self/status").map_err(|e| format!("reading /proc/self/status: {e}"))?;
-    status
-        .lines()
-        .find_map(|line| line.strip_prefix("CapEff:"))
-        .and_then(|hex| u64::from_str_radix(hex.trim(), 16).ok())
-        .ok_or_else(|| "no CapEff in /proc/self/status".into())
+/// /proc/self/status is a text file the kernel generates describing the reading process, one `Name:\tvalue`
+/// per line: `Groups:` lists the supplementary group ids (empty when there are none), and `CapEff:` and
+/// `CapPrm:` give capability sets in hexadecimal, one bit per capability. A missing or unreadable field is
+/// an error, even Groups, so the launcher refuses to run rather than assume there are none.
+fn check_privileges(status: &str, gid: libc::gid_t) -> Result<(), String> {
+    let field = |name: &str| {
+        status
+            .lines()
+            .filter_map(|line| line.split_once(':'))
+            .find(|(key, _)| *key == name)
+            .map(|(_, value)| value.trim())
+            .ok_or_else(|| format!("no {name} in /proc/self/status"))
+    };
+    // Node's spawn tries to clear supplementary groups when it sets a uid, but ignores a setgroups() failure.
+    if field("Groups")?.split_whitespace().any(|g| g.parse() != Ok(gid)) {
+        return Err("refusing to run with supplementary groups".into());
+    }
+    // A non-root process can still hold capabilities (inherited "ambient" ones, for instance). The supervisor
+    // holds four (D1); this checks none of them leaked into the job.
+    for name in ["CapEff", "CapPrm"] {
+        let caps = u64::from_str_radix(field(name)?, 16).map_err(|_| format!("invalid {name} in /proc/self/status"))?;
+        if caps != 0 {
+            return Err(format!("refusing to run with {name} = {caps:#x}"));
+        }
+    }
+    Ok(())
 }
 
 /// Sets both the soft and the hard value of one resource limit, which makes it permanent for this process
@@ -130,12 +149,9 @@ fn restrict(job: &Job) -> Result<(), String> {
     if ids.contains(&0) {
         return Err("refusing to run as root (uid or gid 0)".into());
     }
-    // A non-root process can still hold capabilities (inherited "ambient" capabilities, for instance).
-    // The supervisor holds four (D1); this checks none of them leaked into the job.
-    let caps = effective_capabilities()?;
-    if caps != 0 {
-        return Err(format!("refusing to run with effective capabilities ({caps:#x})"));
-    }
+    let status = std::fs::read_to_string("/proc/self/status").map_err(|e| format!("reading /proc/self/status: {e}"))?;
+    // SAFETY: cannot fail, no side effects.
+    check_privileges(&status, unsafe { libc::getgid() })?;
     // A core dump is a file of a crashed process's memory. Turning them off keeps a crashing compiler from
     // writing large files, possibly holding request data, into scratch.
     set_limit("RLIMIT_CORE", libc::RLIMIT_CORE, 0)?;
@@ -163,4 +179,28 @@ fn main() -> ExitCode {
     let err = Command::new(&job.program).args(&job.args).exec();
     eprintln!("fprime-sandbox: executing {:?}: {err}", job.program);
     ExitCode::from(if err.kind() == ErrorKind::NotFound { 127 } else { 126 })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::check_privileges;
+
+    const CLEAN: &str = "Groups:\t\nCapPrm:\t0000000000000000\nCapEff:\t0000000000000000\n";
+
+    #[test]
+    fn requires_no_groups_and_no_effective_or_permitted_capabilities() {
+        check_privileges(CLEAN, 1000).unwrap();
+        check_privileges(&CLEAN.replace("Groups:\t", "Groups:\t1000 "), 1000).unwrap();
+        assert!(check_privileges(&CLEAN.replace("Groups:\t", "Groups:\t1000 100 "), 1000).is_err());
+        assert!(check_privileges(&CLEAN.replace("CapPrm:\t0", "CapPrm:\t1"), 1000).is_err());
+        assert!(check_privileges(&CLEAN.replace("CapEff:\t0", "CapEff:\t1"), 1000).is_err());
+    }
+
+    #[test]
+    fn rejects_missing_or_malformed_fields() {
+        for field in ["Groups", "CapEff", "CapPrm"] {
+            assert!(check_privileges(&CLEAN.replace(field, "Other"), 1000).is_err(), "{field}");
+        }
+        assert!(check_privileges(&CLEAN.replace("CapPrm:\t0", "CapPrm:\tx"), 1000).is_err());
+    }
 }

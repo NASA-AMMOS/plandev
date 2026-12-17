@@ -20,7 +20,7 @@ const LAUNCHER = "/opt/fprime/launcher.py";
  * launcher checks the identity, enters the job directory and execs `entry` in place, so the child's pid is the
  * worker's. Stdin, stdout and stderr are the only descriptors it gets. Resolves once the process exists and
  * rejects if it couldn't start: Node throws some spawn errors (EPERM) and emits others (ENOENT, EAGAIN) as
- * `error`, and this gives callers one path. Reading the pipes, deadlines and cleanup are the caller's (2.11a, 2.11b).
+ * `error`, and this gives callers one path. `superviseJob` takes it from there; cleanup by uid is 2.11b's.
  *
  * The spawn cwd is `/`: libuv changes directory before it drops root, and Node has no DAC_OVERRIDE for a 0700
  * job directory, so the launcher's `--cwd` enters it as the job.
@@ -59,4 +59,121 @@ function jobEnv(dir: string): NodeJS.ProcessEnv {
     TMPDIR: path.join(dir, "tmp"),
     CARGO_TARGET_DIR: path.join(dir, "target"),
   };
+}
+
+/**
+ * Retained bytes per stream. Stdout carries the D13 records (the base64 module is the big one), stderr the logs
+ * Node translates into diagnostics (the response keeps only a 64 KiB tail, payloads.ts).
+ */
+export const OUTPUT_LIMITS = { stdout: 16 * 1024 * 1024, stderr: 1024 * 1024 };
+/** From SIGTERM to SIGKILL, and from the worker's exit to giving up on its pipes. */
+export const GRACE_MS = 5000;
+
+export type StopReason = "aborted" | "stdout over limit" | "pipes held open";
+
+export interface JobResult {
+  code: number | null;
+  signal: NodeJS.Signals | null;
+  /** stdout is our build result. If job stops due to limit, even after a stop: 2.22b (once implemented) will keep a commit id the worker reported before failing. */
+  stdout: Buffer;
+  stderr: string;
+  stderrTruncated: boolean;
+  /** Why Node stopped the job, if it did. Any reason means stdout is incomplete or untrusted. */
+  stopped: StopReason | null;
+}
+
+/**
+ * Supervises a job from `spawnJob` to the end: writes `input` to stdin and closes it, drains both pipes
+ * concurrently, and stops the process group when `signal` aborts (the route's one deadline, which also fires
+ * when the client goes away) or stdout passes its limit: SIGTERM, then SIGKILL after `graceMs`. Stderr past its
+ * limit is dropped and marked, and the job keeps running. On any exit the rest of the group is killed so the
+ * pipes can close; if something outside the group still holds them after `graceMs`, Node closes its ends and
+ * reports "pipes held open". Survivors outside the group are 2.11b's (by uid). Resolves once the pipes have
+ * closed, with every timer and listener cleared; never rejects.
+ */
+export function superviseJob(
+  child: ChildProcessWithoutNullStreams,
+  {
+    input = "",
+    signal,
+    limits = OUTPUT_LIMITS,
+    graceMs = GRACE_MS,
+  }: { input?: string | Buffer; signal?: AbortSignal; limits?: typeof OUTPUT_LIMITS; graceMs?: number } = {},
+): Promise<JobResult> {
+  const pgid = child.pid!;
+  const stdout: Buffer[] = [];
+  const stderr: Buffer[] = [];
+  let stdoutBytes = 0;
+  let stderrBytes = 0;
+  let stderrTruncated = false;
+  let stopped: StopReason | null = null;
+  let exited = false;
+  let timer: NodeJS.Timeout | undefined;
+
+  // The group outlives its leader while any member does, and its id can't be reused until then: ESRCH means
+  // nobody is left.
+  const killGroup = (sig: NodeJS.Signals) => {
+    try {
+      process.kill(-pgid, sig);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "ESRCH") throw e;
+    }
+  };
+  const forceClose = () => {
+    child.stdout.destroy();
+    child.stderr.destroy();
+  };
+  const stop = (reason: StopReason) => {
+    if (stopped) return;
+    stopped = reason;
+    // After the exit the group is already dead, and whatever holds the pipes is outside it: stop waiting.
+    if (exited) return forceClose();
+    killGroup("SIGTERM");
+    timer = setTimeout(() => killGroup("SIGKILL"), graceMs);
+  };
+  const onAbort = () => stop("aborted");
+
+  // Keep reading past both limits: a writer blocked on a full pipe would never exit.
+  child.stdout.on("data", (chunk: Buffer) => {
+    const room = limits.stdout - stdoutBytes;
+    if (room > 0) stdout.push(chunk.subarray(0, room));
+    stdoutBytes += chunk.length;
+    if (stdoutBytes > limits.stdout) stop("stdout over limit");
+  });
+  child.stderr.on("data", (chunk: Buffer) => {
+    const room = limits.stderr - stderrBytes;
+    if (room > 0) stderr.push(chunk.subarray(0, room));
+    stderrBytes += chunk.length;
+    if (stderrBytes > limits.stderr) stderrTruncated = true;
+  });
+  // EPIPE when the worker exits without reading its input: the exit status tells the story.
+  child.stdin.on("error", () => {});
+  child.stdin.end(input);
+
+  return new Promise((resolve) => {
+    child.on("exit", () => {
+      exited = true;
+      clearTimeout(timer);
+      // Whatever the group left behind still holds the pipes' write ends. Nothing in it gets a grace period.
+      killGroup("SIGKILL");
+      timer = setTimeout(() => {
+        stopped ??= "pipes held open";
+        forceClose();
+      }, graceMs);
+    });
+    child.on("close", (code, sig) => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+      resolve({
+        code,
+        signal: sig,
+        stdout: Buffer.concat(stdout),
+        stderr: Buffer.concat(stderr).toString("utf8"),
+        stderrTruncated,
+        stopped,
+      });
+    });
+    if (signal?.aborted) onAbort();
+    else signal?.addEventListener("abort", onAbort, { once: true });
+  });
 }

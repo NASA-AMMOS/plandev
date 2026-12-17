@@ -8,7 +8,7 @@ each reviewed in 10–30 minutes. Each commit leaves the build and tests green.
 decisions or findings, and set "Next up". It is the hand-off between work sessions. This file is for the
 alpha branches only; remove it before anything merges to `develop`.
 
-**Next up:** 2.11a. 2.10b (`spawnJob`) built 2026-12-16, uncommitted.
+**Next up:** 2.11b. 2.11a (`superviseJob`) built 2026-12-16, uncommitted.
 D13 puts the build workflow in Python. D14 uses a standard-library Python launcher and
 Docker's default seccomp profile for the alpha. The launcher language and the network policy
 are independent decisions. The Compose smoke test in 2.12b is still required.
@@ -430,19 +430,46 @@ D13 proposes the worker pipe contract.
     container suite skips), also as 65534 in the Node image; `actionlint` clean.
   - Deferred: creating the `LeasePool` in `main.ts` (2.9's note) moves to 2.21. Nothing uses it before a
     route does, and opening it fails outside Compose (no `/scratch`), e.g. `npm start` or a plain `docker run`.
-- [ ] **2.11a. Manage job output, timeouts and cancellation** (20–30 min)
+- [x] **2.11a. Manage job output, timeouts and cancellation** (20–30 min)
 
   Node can now start a job. It also needs to collect the result and stop the job reliably,
   even if the worker hangs, produces excessive output or leaves children running.
 
-  - [ ] Drain both pipes concurrently. For Build, limit stdout (results) and stderr (logs)
+  - [x] Drain both pipes concurrently. For Build, limit stdout (results) and stderr (logs)
         separately (D13). Mark truncated logs and keep draining. Reject oversized or incomplete results.
-  - [ ] Use one deadline for the whole job. On timeout, cancellation or disconnect, terminate
+  - [x] Use one deadline for the whole job. On timeout, cancellation or disconnect, terminate
         the process group and force termination after a grace period.
-  - [ ] Even on normal exit, stop surviving children before waiting for pipes to close.
+  - [x] Even on normal exit, stop surviving children before waiting for pipes to close.
         Wait for cleanup and clear timers and listeners on every exit.
-  - [ ] Test noisy, sleeping and child-spawning workers, including cancellation and timeout.
+  - [x] Test noisy, sleeping and child-spawning workers, including cancellation and timeout.
         Check that a valid result survives noisy logs and a concurrent job stays usable.
+  - Done: `superviseJob(child, { input, signal, limits, graceMs })` in `service/src/job.ts` takes
+    `spawnJob`'s child to the end and never rejects. It writes `input` (D13's request) to stdin and closes it
+    (EPIPE ignored), and drains both pipes as they come. Limits: stdout 16 MiB, stderr 1 MiB. Stdout past
+    its limit stops the job and keeps what fit, so 2.22b can still read the pin. Stderr past its limit is
+    dropped and `stderrTruncated` set, and the job runs on. The one deadline is the route's `signal` from 2.6,
+    which also aborts on disconnect. On abort or stdout over limit: SIGTERM to the group, then SIGKILL after
+    `GRACE_MS` (5 s). On any exit it SIGKILLs the rest of the group at once, then waits for the pipes. If a
+    process outside the group (setsid) still holds them after the grace period, Node destroys its ends and
+    reports `stopped: "pipes held open"`. Result: `code`, `signal`, `stdout` (Buffer), `stderr`,
+    `stderrTruncated`, `stopped` (`aborted` | `stdout over limit` | `pipes held open` | null). Any `stopped`
+    means stdout is incomplete; 2.22b rejects it. Timers and the abort listener are cleared on `close`.
+    `test/supervise.test.ts` with `test/fixtures/worker.py` (echo, noisy, flood, sleep [stubborn], orphan,
+    escape). The cases run as any user with a detached `python3`: input round trip; 4 MiB of logs around a
+    result line (result kept, log cut at the limit, drained to exit 0); stdout flood stopped by SIGTERM with
+    exactly the limit kept; abort → SIGTERM, ignored SIGTERM → SIGKILL after the grace period; already
+    aborted; an orphan in the group killed on a normal exit without waiting out a 10 s grace period; a setsid
+    escapee → "pipes held open"; a stubborn timeout beside a normal job. One container case under the
+    launcher: a job uid's orphan killed, and a stubborn job SIGKILLed with only the KILL capability. These
+    mutations each fail a test: no group kill on exit, no forced close after exit, no SIGKILL escalation, no
+    stdout stop, stderr not kept, stdin not closed, an already-aborted signal ignored. The suite has a
+    15 s timeout so a hang shows up as a failure. The CI root step gets `--init` (Compose has `init: true`,
+    so killed orphans get reaped) and runs `supervise.test.ts`. 23 pass in that container locally,
+    44 in `npm test` on macOS. `actionlint` is clean.
+  - Notes for later steps: if `process.kill` returns anything but ESRCH (e.g. EPERM without KILL), it
+    throws from an event handler and stops the service. D1 guarantees KILL. The 15-minute HTTP deadline
+    is currently the job's deadline. 2.21 should give the job a shorter one so cleanup and a response fit
+    before the route's 504. The fast job needs `python3` on PATH (ubuntu-latest has it).
 
 - [ ] **2.11b. Clean up before reusing a job's uid** (15–25 min)
 

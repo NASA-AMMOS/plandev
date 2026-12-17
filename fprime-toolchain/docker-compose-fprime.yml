@@ -25,10 +25,11 @@ services:
     cap_drop: [ALL]
     cap_add: [SETUID, SETGID, CHOWN, KILL, DAC_OVERRIDE, FOWNER]
     volumes: ["workspace_file_store:/ws:ro"]
+    # Disable IPC namespace (/dev/shm), this would otherwise be an uncontrolled directory that user scripts could write to
+    ipc: none
     # exec: build scripts, proc-macro hosts and the project's .cargo/wasm-link run from scratch.
     tmpfs:
       - /scratch:size=${FPRIME_SCRATCH_SIZE:-4g},mode=0711,exec
-      - /tmp:size=64m,mode=1777
     mem_limit: ${FPRIME_TOOLCHAIN_MEMORY:-8g}
     cpus: ${FPRIME_TOOLCHAIN_CPUS:-4}
     pids_limit: ${FPRIME_TOOLCHAIN_PIDS:-8192}

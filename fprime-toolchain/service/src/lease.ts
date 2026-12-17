@@ -1,4 +1,4 @@
-import * as fs from "node:fs/promises";
+import fs from "node:fs/promises";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
@@ -183,8 +183,11 @@ async function processesOf(id: number): Promise<number[]> {
     let status: string;
     try {
       status = await fs.readFile(`/proc/${pid}/status`, "utf8");
-    } catch {
-      continue; // gone since readdir
+    } catch (e) {
+      // Only a vanished process is safe to skip. An incomplete scan must quarantine the lease.
+      const code = (e as NodeJS.ErrnoException).code;
+      if (code === "ENOENT" || code === "ESRCH") continue;
+      throw e;
     }
     // Real, effective, saved and filesystem ids. Threads share their leader's.
     if ((status.match(/^[UG]id:.*$/gm) ?? []).some((line) => line.split(/\s+/).slice(1).includes(String(id)))) {

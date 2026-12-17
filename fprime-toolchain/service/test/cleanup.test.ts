@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import * as fs from "node:fs/promises";
+import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
@@ -23,7 +23,9 @@ async function hang(lease: Lease, ...args: string[]) {
   const controller = new AbortController();
   const child = await spawnJob(lease, "build", args, { script: WORKER });
   const done = superviseJob(child, { ...quick, signal: controller.signal });
-  await new Promise((resolve) => child.stdout.once("data", resolve));
+  const ready = new Promise<void>((resolve) => child.stdout.once("data", () => resolve()));
+  const earlyExit = await Promise.race([ready, done]);
+  if (earlyExit) assert.fail(`worker exited before ready: ${earlyExit.stderr}`);
   return { worker: child.pid!, stop: () => (controller.abort(), done) };
 }
 
@@ -41,6 +43,32 @@ describe("LeasePool.cleanUp", { timeout: 30_000, skip: !inContainer && "needs th
   after(async () => {
     await fs.rm(parent, { recursive: true });
     await fs.rm(outside, { recursive: true });
+  });
+
+  it("keeps both live jobs' files and processes isolated", async (t) => {
+    const pool = await LeasePool.open({ parent, first: 20240, count: 2 });
+    const a = await pool.acquire();
+    const b = await pool.acquire();
+    assert.notEqual(a.id, b.id);
+    const left = await hang(a, "hold");
+    t.after(left.stop);
+    const right = await hang(b, "hold");
+    t.after(right.stop);
+
+    // Both workers have created their files and stay alive while we check in each direction.
+    const checks = await Promise.all([
+      job(a, "check-peer", b.dir, String(right.worker)),
+      job(b, "check-peer", a.dir, String(left.worker)),
+    ]);
+    for (const r of checks) assert.equal(r.code, 0, r.stderr);
+    for (const lease of [a, b]) {
+      for (const file of ["scratch", "target/dependency", "out/sequence.wasm"]) {
+        assert.equal(await fs.readFile(path.join(lease.dir, file), "utf8"), String(lease.id));
+      }
+    }
+
+    await Promise.all([left.stop(), right.stop()]);
+    for (const lease of [a, b]) assert.deepEqual(await pool.cleanUp(lease), { released: true });
   });
 
   it("stops an interrupted job's survivors and empties its hostile directory, leaving other jobs alone", async (t) => {
@@ -62,7 +90,9 @@ describe("LeasePool.cleanUp", { timeout: 30_000, skip: !inContainer && "needs th
     const survivor = Number(r.stdout);
     assert.ok(alive(survivor), "the setsid child outlives the group");
 
-    assert.deepEqual(await pool.cleanUp(a), { released: true });
+    const cleanup = pool.cleanUp(a);
+    await assert.rejects(pool.acquire(), Busy); // b is live and a still has a survivor
+    assert.deepEqual(await cleanup, { released: true });
     assert.ok(!alive(survivor));
     assert.ok(!existsSync(a.dir));
     assert.deepEqual(await fs.readdir(outside), ["keep"]);
@@ -95,6 +125,22 @@ describe("LeasePool.cleanUp", { timeout: 30_000, skip: !inContainer && "needs th
 
     await running.stop();
     assert.deepEqual(await pool.cleanUp(second), { released: true });
+  });
+
+  it("keeps a live worker's uid unavailable when the process scan fails", async (t) => {
+    const pool = await LeasePool.open({ parent, first: 20250, count: 1 });
+    const lease = await pool.acquire();
+    const running = await hang(lease, "sleep");
+    t.after(running.stop);
+
+    const read = t.mock.method(fs, "readFile", async () => {
+      throw Object.assign(new Error("process scan failed"), { code: "EIO" });
+    });
+    const cleanup = await pool.cleanUp(lease);
+    read.mock.restore();
+    assert.equal(cleanup.released, false);
+    assert.ok(alive(running.worker));
+    await assert.rejects(pool.acquire(), Busy);
   });
 
   it("quarantines an id whose cleanup can't be confirmed", async () => {

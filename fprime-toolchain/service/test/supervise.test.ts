@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
+import { once } from "node:events";
 import { existsSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import os from "node:os";
@@ -22,17 +23,27 @@ async function gone(pid: number): Promise<boolean> {
   for (let i = 0; i < 40; i++) {
     try {
       process.kill(pid, 0);
-    } catch {
-      return true;
+      if (process.platform === "linux") {
+        const stat = await fs.readFile(`/proc/${pid}/stat`, "utf8");
+        if (stat.split(") ")[1][0] === "Z") return true;
+      }
+    } catch (e) {
+      // A process may disappear between the signal check and the /proc read.
+      if (["ESRCH", "ENOENT"].includes((e as NodeJS.ErrnoException).code ?? "")) return true;
+      throw e;
     }
-    if (existsSync(`/proc/${pid}/stat`) && (await fs.readFile(`/proc/${pid}/stat`, "utf8")).split(") ")[1][0] === "Z")
-      return true;
     await sleep(50);
   }
   return false;
 }
 
 const quick = { graceMs: 300 };
+
+/** The fixture prints only after installing its SIGTERM handler. Don't race Python startup. */
+async function timeOutStubborn(child: ChildProcessWithoutNullStreams) {
+  await once(child.stdout, "data");
+  return superviseJob(child, { ...quick, signal: AbortSignal.timeout(200) });
+}
 
 describe("superviseJob", { timeout: 15_000 }, () => {
   it("writes the input, closes stdin and keeps the output", async () => {
@@ -66,7 +77,7 @@ describe("superviseJob", { timeout: 15_000 }, () => {
 
     const stubborn = start("sleep", "stubborn");
     const begun = Date.now();
-    const s = await superviseJob(stubborn, { ...quick, signal: AbortSignal.timeout(200) });
+    const s = await timeOutStubborn(stubborn);
     assert.deepEqual([s.stopped, s.signal], ["aborted", "SIGKILL"]);
     assert.ok(Date.now() - begun >= 500);
   });
@@ -95,7 +106,7 @@ describe("superviseJob", { timeout: 15_000 }, () => {
 
   it("leaves a concurrent job alone", async () => {
     const [flood, good] = await Promise.all([
-      superviseJob(start("sleep", "stubborn"), { ...quick, signal: AbortSignal.timeout(100) }),
+      timeOutStubborn(start("sleep", "stubborn")),
       superviseJob(start("noisy", "200000")),
     ]);
     assert.equal(flood.signal, "SIGKILL");
@@ -124,10 +135,8 @@ describe("superviseJob with the launcher", { skip: !inContainer && "needs the te
     assert.deepEqual([r.code, r.stopped], [0, null], r.stderr);
     assert.ok(await gone(Number(r.stdout)));
 
-    const s = await superviseJob(await spawnJob(lease, "build", ["sleep", "stubborn"], { script: WORKER }), {
-      ...quick,
-      signal: AbortSignal.timeout(200),
-    });
+    const stubborn = await spawnJob(lease, "build", ["sleep", "stubborn"], { script: WORKER });
+    const s = await timeOutStubborn(stubborn);
     assert.deepEqual([s.stopped, s.signal], ["aborted", "SIGKILL"]);
   });
 });

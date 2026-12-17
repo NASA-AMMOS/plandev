@@ -125,7 +125,7 @@ jobs:
           docker run --rm -v "$RUNNER_TEMP":/out node:24.18.0-bookworm-slim cp /usr/local/bin/node /out/node
           docker run --rm --init --user 0:0 --read-only --cap-drop ALL --cap-add SETUID --cap-add SETGID \
             --cap-add CHOWN --cap-add KILL --cap-add DAC_OVERRIDE --cap-add FOWNER \
-            --security-opt no-new-privileges:true --tmpfs /tmp:mode=1777 \
+            --security-opt no-new-privileges:true --ipc=none --tmpfs /scratch:mode=0711,exec -e TMPDIR=/scratch \
             -v "$RUNNER_TEMP/node":/usr/local/bin/node:ro -v "$PWD":/svc:ro \
             -v "$PWD/../launcher/launcher.py":/opt/fprime/launcher.py:ro \
             -w /svc rust:1.100.0-bookworm node --test test/lease.test.ts test/job.test.ts test/supervise.test.ts \

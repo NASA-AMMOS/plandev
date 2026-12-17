@@ -8,7 +8,7 @@ each reviewed in 10–30 minutes. Each commit leaves the build and tests green.
 decisions or findings, and set "Next up". It is the hand-off between work sessions. This file is for the
 alpha branches only; remove it before anything merges to `develop`.
 
-**Next up:** 2.11c. 2.11b (`LeasePool.cleanUp`, `runJob`) built 2026-12-16, uncommitted. D15 (2026-12-16) gives
+**Next up:** 2.12a. 2.11c tested 2026-12-17, pending review. D15 (2026-12-16) gives
 Node `DAC_OVERRIDE` and `FOWNER`: it cleans job scratch itself, with no cleanup helper, and spawns in the job
 directory, so the launcher's `--cwd` (2.10a) is gone.
 D13 puts the build workflow in Python. D14 uses a standard-library Python launcher and
@@ -516,19 +516,30 @@ D13 proposes the worker pipe contract.
     (`realpath` before `rm`), consuming the lease after the work. The lease test's `EACCES` check and
     the job test's `--cwd` case went with D15. 26 pass in the root container, 44 in `npm test` on macOS,
     16 launcher tests in `rust:1.100.0-bookworm`. `actionlint` clean.
-  - Left for 2.11c: entries the uid leaves in `/tmp` or `/dev/shm` outside its directory. Cleanup
-    doesn't sweep them yet.
+  - 2.11c closes off shared temporary directories so cleanup stays within the lease.
 
-- [ ] **2.11c. Check that concurrent jobs stay isolated** (15–25 min)
+- [x] **2.11c. Check that concurrent jobs stay isolated** (15–25 min)
 
   Run two jobs side by side, then reuse a cleaned lease. Neither job should be able to
   interfere with the other or leave state that affects the next run.
 
-  - [ ] Give two fixtures distinct leases. Check neither can signal the other or modify
+  - [x] Give two fixtures distinct leases. Check neither can signal the other or modify
         its scratch, target or output. A surviving process must block uid reuse.
-  - [ ] Check the next job for stale state, including in `/tmp` and `/dev/shm`. A private
+  - [x] Check the next job for stale state, including in `/tmp` and `/dev/shm`. A private
         `TMPDIR` only sets a default. Verify trusted code never consumes shared leftovers.
-  - [ ] Remove unnecessary writable mounts where compatible and record any remaining exposure.
+  - [x] Remove unnecessary writable mounts where compatible and record any remaining exposure.
+  - Two live jobs try to change each other's files and check signal permission in both directions.
+    The pool stays busy during cleanup. Only a vanished process (`ENOENT` or `ESRCH`) can be skipped
+    during a uid scan. Other read errors quarantine the lease, even if scratch looks empty.
+  - Compose and CI leave `/tmp` read-only and omit `/dev/shm` with `ipc: none`. Create the private
+    `TMPDIR` before using temporary files. Node's test harness uses `/scratch` as its temp parent.
+    Jobs still share the container's IPC namespace (including `/dev/mqueue`) and network.
+    Trusted code uses neither shared queues nor shared temp files for job inputs or results.
+  - Checked in a disposable Linux VM with Docker, Node 24.18.0 and Python 3.11.2 using a fixture
+    image and D1/D15 settings. 44 non-root and 28 root tests passed across serial runs. Restoring
+    either writable mount or ignoring scan errors failed the new tests. Separate permission probes
+    for `process_vm_readv` and `process_vm_writev` returned `EPERM` across job uids. Merged Compose
+    config checked. Confirm the real offline toolchain works with these mounts in 2.12b.
 
 - [ ] **2.12a. Package the launcher in the service image** (`Dockerfile`, 10–20 min)
 
@@ -550,8 +561,9 @@ D13 proposes the worker pipe contract.
   Prove the service can compile a sequence under the real Compose policy using a small
   Python fixture. This check should work before Git integration or the HTTP Build route.
 
-  - [ ] Run Node → launcher → fixture. Create private directories, run M1 MathDeployment
-        Init and Build offline, then introduce a compile error and check the reported failure.
+  - [ ] Run Node → launcher → fixture. Create private directories including `TMPDIR`.
+        Run M1 MathDeployment Init and Build offline with read-only `/tmp` and no `/dev/shm`,
+        then introduce a compile error and check the reported failure.
   - [ ] Repeat with concurrent jobs. Check privilege refusal, the 2.8a assumptions in both
         worker and child, private scratch, read-only mounts, limits, cancellation and cleanup.
   - [ ] Record peak memory, process count, elapsed time and scratch use. Repeat with the
@@ -834,8 +846,9 @@ D13 proposes the worker pipe contract.
       on this worktree, with the overlay in its registry `extraComposeFiles`. `pd stack up fprime-alpha
       --build` rebuilds the toolchain image. Toolchain container: `pd-fprime-alpha-fprime_toolchain-1`;
       workspace volume: `pd-fprime-alpha_workspace_file_store`.
-    - **Settings now in the overlay:** D1's block verbatim (`user: "0:0"`, read-only root, init,
-      no-new-privileges, `cap_drop: [ALL]`, `cap_add: [SETUID, SETGID, CHOWN, KILL]`);
+    - **Settings tested on 2026-12-15** (before D15 and 2.11c changed capabilities and mounts).
+      The overlay then used `user: "0:0"`, read-only root, init,
+      no-new-privileges, `cap_drop: [ALL]`, `cap_add: [SETUID, SETGID, CHOWN, KILL]`,
       `workspace_file_store:/ws:ro`; tmpfs `/scratch` (`mode=0711,exec`, `FPRIME_SCRATCH_SIZE`, default
       4g) and `/tmp` (64m; Docker mounts it noexec); `mem_limit` `FPRIME_TOOLCHAIN_MEMORY` (8g), `cpus`
       `FPRIME_TOOLCHAIN_CPUS` (4), `pids_limit` `FPRIME_TOOLCHAIN_PIDS` (8192), all from `.env`.
@@ -1262,6 +1275,7 @@ writable scratch. Start the supervisor with these Compose settings.
 user: "0:0"
 read_only: true
 init: true
+ipc: none
 security_opt:
   - no-new-privileges:true
 cap_drop: [ALL]

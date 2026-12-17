@@ -1,8 +1,15 @@
 import * as fs from "node:fs/promises";
 import path from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 
 /** No uid/gid is free: every one is held by a job or quarantined. */
 export class Busy extends Error {}
+
+/** Released: the id is free again. Otherwise it is quarantined for the life of the process, and `reason` says why. */
+export type Cleanup = { released: true } | { released: false; reason: string };
+
+/** How long processes of a job's uid may outlive SIGKILL (reaping included) before the id is quarantined. */
+export const STOP_MS = 10_000;
 
 /** One job's identity (uid = gid = `id`) and its private directory, `<parent>/<id>`. */
 export type Lease = { readonly id: number; readonly dir: string };
@@ -20,8 +27,8 @@ export type LeasePoolOptions = {
 /**
  * Hands each Init, Build or LSP session its own uid/gid and a 0700 job directory owned by it (D1).
  *
- * An id comes back only through `release`, after D1 cleanup has emptied the job directory: release removes
- * the directory, and an id whose directory won't go is quarantined for the life of the process. So is
+ * An id comes back only once `cleanUp` (or, for a lease nothing ran as, `release`) has removed its directory:
+ * an id whose processes or directory won't go is quarantined for the life of the process. So is
  * anything uncertain: a directory already there at acquire or at startup. Scratch is a tmpfs and `init: true`
  * ends the container with Node, so a restart starts from an empty parent; a leftover entry found by `open`
  * is quarantined rather than trusted.
@@ -89,8 +96,32 @@ export class LeasePool {
   }
 
   /**
-   * Returns the id once cleanup (2.11b) has stopped its processes and emptied its directory. Removes the
-   * directory; if that fails the id is quarantined and the error rethrown.
+   * D1 cleanup, after every job however it ended: SIGKILLs every process holding the id, in the job's group or
+   * not, until /proc shows none; deletes the directory's contents without following symlinks; then removes the
+   * directory and frees the id. Anything it can't confirm quarantines the id instead. Like `release`, it takes
+   * the lease exactly once and throws for one this pool doesn't hold; otherwise it never rejects.
+   */
+  async cleanUp(lease: Lease): Promise<Cleanup> {
+    // Consumed before the first await: a stale or repeated call can't touch a directory leased again since.
+    this.#consume(lease);
+    try {
+      await stopProcesses(lease.id);
+      // Nothing of the job runs and no other uid can enter its 0700 directory, so the tree holds still. fs.rm
+      // lstats each entry and unlinks a symlink rather than following it. DAC_OVERRIDE gets past the modes the
+      // job left; FOWNER, its sticky directories.
+      for (const name of await fs.readdir(lease.dir)) await fs.rm(path.join(lease.dir, name), { recursive: true });
+    } catch (e) {
+      return { released: false, reason: `cleanup of id ${lease.id} failed: ${(e as Error).message}` };
+    }
+    if (!(await this.#removeOrQuarantine(lease.id, lease.dir))) {
+      return { released: false, reason: `job directory for id ${lease.id} could not be removed` };
+    }
+    return { released: true };
+  }
+
+  /**
+   * Returns the id when its directory is already empty and nothing ever ran as it. A job's lease goes to
+   * `cleanUp`. Removes the directory; if that fails the id is quarantined and the error rethrown.
    */
   async release(lease: Lease): Promise<void> {
     this.#consume(lease);
@@ -119,4 +150,46 @@ export class LeasePool {
     this.#free.push(id);
     return true;
   }
+}
+
+/**
+ * SIGKILLs every process with `id` among its uids or gids, zombies included, until /proc shows none; a job
+ * can't change its ids, so that is exactly the job's processes, wherever they are. A fork racing a scan shows up
+ * in the next one. Zombies go once init (`init: true`) reaps them.
+ */
+// ponytail: pid-based, so a process that exits between scan and kill could in principle have its pid reused
+// within those microseconds; pidfd_open would close that, but Node has no API for it.
+async function stopProcesses(id: number): Promise<void> {
+  const deadline = Date.now() + STOP_MS;
+  for (;;) {
+    const pids = await processesOf(id);
+    if (pids.length === 0) return;
+    if (Date.now() > deadline) throw new Error(`processes ${pids.join(", ")} of id ${id} survive SIGKILL`);
+    for (const pid of pids) {
+      try {
+        process.kill(pid, "SIGKILL");
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== "ESRCH") throw e;
+      }
+    }
+    await sleep(20);
+  }
+}
+
+async function processesOf(id: number): Promise<number[]> {
+  const pids: number[] = [];
+  for (const pid of await fs.readdir("/proc")) {
+    if (!/^\d+$/.test(pid)) continue;
+    let status: string;
+    try {
+      status = await fs.readFile(`/proc/${pid}/status`, "utf8");
+    } catch {
+      continue; // gone since readdir
+    }
+    // Real, effective, saved and filesystem ids. Threads share their leader's.
+    if ((status.match(/^[UG]id:.*$/gm) ?? []).some((line) => line.split(/\s+/).slice(1).includes(String(id)))) {
+      pids.push(Number(pid));
+    }
+  }
+  return pids;
 }

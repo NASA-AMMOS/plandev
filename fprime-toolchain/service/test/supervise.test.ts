@@ -87,7 +87,7 @@ describe("superviseJob", { timeout: 15_000 }, () => {
   it("gives up on pipes held by a process outside the group", async () => {
     const r = await superviseJob(start("escape"), quick);
     assert.deepEqual([r.code, r.stopped], [0, "pipes held open"]);
-    // Stopping it is 2.11b's job (by uid); here the test cleans up.
+    // LeasePool.cleanUp stops it by uid (cleanup.test.ts); here the test does.
     const pid = Number(r.stdout);
     process.kill(pid, "SIGKILL"); // throws if it was gone
 

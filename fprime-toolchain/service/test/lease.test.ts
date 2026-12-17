@@ -42,11 +42,7 @@ describe("LeasePool", () => {
       assert.equal(dir, path.join(parent, String(id)));
       const st = await fs.stat(dir);
       assert.equal(st.mode & 0o777, 0o700);
-      if (root) {
-        assert.deepEqual([st.uid, st.gid], [id, id]);
-        // Under D1 (no DAC_OVERRIDE) Node can't write into a job's directory once it is handed over.
-        await assert.rejects(fs.writeFile(path.join(dir, "x"), ""), { code: "EACCES" });
-      }
+      if (root) assert.deepEqual([st.uid, st.gid], [id, id]);
     }
     assert.deepEqual(chowned.map(([, uid, gid]) => [uid, gid]).sort(), leases.map((l) => [l.id, l.id]).sort());
   });

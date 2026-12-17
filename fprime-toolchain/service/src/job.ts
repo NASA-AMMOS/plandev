@@ -1,9 +1,9 @@
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import { once } from "node:events";
 import path from "node:path";
-import type { Lease } from "./lease.ts";
+import type { Cleanup, Lease, LeasePool } from "./lease.ts";
 
-/** The image's job entry points (D13), all Python. The cleanup helper joins them in 2.11b, rust-analyzer in M3. */
+/** The image's job entry points (D13), all Python. rust-analyzer joins them in M3. */
 export const ENTRY_POINTS = {
   init: "/usr/local/bin/fprime-project-init",
   build: "/usr/local/bin/fprime-project-build",
@@ -16,14 +16,11 @@ const PYTHON = ["/usr/bin/python3", "-I", "-S"];
 const LAUNCHER = "/opt/fprime/launcher.py";
 
 /**
- * Starts one job (D1, step 3): Python runs the launcher as the lease's uid/gid in a new process group, the
- * launcher checks the identity, enters the job directory and execs `entry` in place, so the child's pid is the
+ * Starts one job (D1, step 3): Python runs the launcher as the lease's uid/gid in a new process group, in the
+ * job directory, and the launcher checks the identity and execs `entry` in place, so the child's pid is the
  * worker's. Stdin, stdout and stderr are the only descriptors it gets. Resolves once the process exists and
  * rejects if it couldn't start: Node throws some spawn errors (EPERM) and emits others (ENOENT, EAGAIN) as
- * `error`, and this gives callers one path. `superviseJob` takes it from there; cleanup by uid is 2.11b's.
- *
- * The spawn cwd is `/`: libuv changes directory before it drops root, and Node has no DAC_OVERRIDE for a 0700
- * job directory, so the launcher's `--cwd` enters it as the job.
+ * `error`, and this gives callers one path. `superviseJob` takes it from there, `LeasePool.cleanUp` after it.
  */
 export async function spawnJob(
   lease: Lease,
@@ -33,8 +30,9 @@ export async function spawnJob(
   { script = ENTRY_POINTS[entry] }: { script?: string } = {},
 ): Promise<ChildProcessWithoutNullStreams> {
   const [python, ...flags] = PYTHON;
-  const child = spawn(python, [...flags, LAUNCHER, "--cwd", lease.dir, "--", ...PYTHON, script, ...args], {
-    cwd: "/",
+  const child = spawn(python, [...flags, LAUNCHER, "--", ...PYTHON, script, ...args], {
+    // libuv enters it before dropping root, which needs DAC_OVERRIDE for a 0700 directory owned by the job.
+    cwd: lease.dir,
     uid: lease.id,
     gid: lease.id,
     detached: true,
@@ -88,8 +86,8 @@ export interface JobResult {
  * when the client goes away) or stdout passes its limit: SIGTERM, then SIGKILL after `graceMs`. Stderr past its
  * limit is dropped and marked, and the job keeps running. On any exit the rest of the group is killed so the
  * pipes can close; if something outside the group still holds them after `graceMs`, Node closes its ends and
- * reports "pipes held open". Survivors outside the group are 2.11b's (by uid). Resolves once the pipes have
- * closed, with every timer and listener cleared; never rejects.
+ * reports "pipes held open". Survivors outside the group are `LeasePool.cleanUp`'s (by uid). Resolves once
+ * the pipes have closed, with every timer and listener cleared; never rejects.
  */
 export function superviseJob(
   child: ChildProcessWithoutNullStreams,
@@ -176,4 +174,27 @@ export function superviseJob(
     if (signal?.aborted) onAbort();
     else signal?.addEventListener("abort", onAbort, { once: true });
   });
+}
+
+/**
+ * One job from lease to cleanup: acquires a lease, spawns and supervises `entry`, and runs D1 cleanup
+ * (`LeasePool.cleanUp`) on every way out, a failed spawn included. Throws `Busy` with no lease free, and
+ * rethrows a spawn failure.
+ */
+export async function runJob(
+  pool: LeasePool,
+  entry: EntryPoint,
+  args: readonly string[],
+  { script, ...options }: Parameters<typeof superviseJob>[1] & { script?: string } = {},
+): Promise<JobResult & { cleanup: Cleanup }> {
+  const lease = await pool.acquire();
+  let result: JobResult;
+  try {
+    result = await superviseJob(await spawnJob(lease, entry, args, { script }), options);
+  } catch (e) {
+    // Only spawnJob rejects. The launcher may have started, so clean up all the same.
+    await pool.cleanUp(lease);
+    throw e;
+  }
+  return { ...result, cleanup: await pool.cleanUp(lease) };
 }

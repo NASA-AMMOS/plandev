@@ -15,14 +15,15 @@
 services:
   fprime_toolchain:
     build: ./fprime-toolchain
-    # Root inside the container only to hand each job its own uid (SETUID, SETGID), give it scratch (CHOWN)
-    # and stop it (KILL). No DAC_OVERRIDE or FOWNER: Node can't read or delete job-owned files.
+    # Root inside the container only to hand each job its own uid (SETUID, SETGID), give it scratch (CHOWN),
+    # stop it (KILL), and enter and clean up its job-owned scratch (DAC_OVERRIDE, FOWNER). The root filesystem
+    # and /ws stay read-only; jobs get no capabilities.
     user: "0:0"
     read_only: true
     init: true
     security_opt: ["no-new-privileges:true"]
     cap_drop: [ALL]
-    cap_add: [SETUID, SETGID, CHOWN, KILL]
+    cap_add: [SETUID, SETGID, CHOWN, KILL, DAC_OVERRIDE, FOWNER]
     volumes: ["workspace_file_store:/ws:ro"]
     # exec: build scripts, proc-macro hosts and the project's .cargo/wasm-link run from scratch.
     tmpfs:

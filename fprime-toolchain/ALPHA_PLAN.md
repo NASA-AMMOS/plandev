@@ -8,7 +8,9 @@ each reviewed in 10–30 minutes. Each commit leaves the build and tests green.
 decisions or findings, and set "Next up". It is the hand-off between work sessions. This file is for the
 alpha branches only; remove it before anything merges to `develop`.
 
-**Next up:** 2.11b. 2.11a (`superviseJob`) built 2026-12-16, uncommitted.
+**Next up:** 2.11c. 2.11b (`LeasePool.cleanUp`, `runJob`) built 2026-12-16, uncommitted. D15 (2026-12-16) gives
+Node `DAC_OVERRIDE` and `FOWNER`: it cleans job scratch itself, with no cleanup helper, and spawns in the job
+directory, so the launcher's `--cwd` (2.10a) is gone.
 D13 puts the build workflow in Python. D14 uses a standard-library Python launcher and
 Docker's default seccomp profile for the alpha. The launcher language and the network policy
 are independent decisions. The Compose smoke test in 2.12b is still required.
@@ -104,10 +106,10 @@ launcher invocation for the build. Node validates the request and workspace loca
 supervises the process group, validates the result and owns cleanup. The launcher checks
 the job identity, applies limits and execs `fprime-project-build`. The worker runs Git,
 prepares the snapshot and target, builds and verifies. Each tool inherits the job restrictions.
-A cleanup helper may still run separately. Init and M3 rust-analyzer use their own entry points.
+Node cleans up itself (D15). Init and M3 rust-analyzer use their own entry points.
 
 Keep the 2.5 HTTP contract and D5 publication rules. The Build Action still owns the token,
-output path and write precondition. Node never opens job files as root. D1 traces a request.
+output path and write precondition. Node opens job files as root only to delete them (D15). D1 traces a request.
 D13 proposes the worker pipe contract.
 
 ### Review before service code
@@ -352,7 +354,7 @@ D13 proposes the worker pipe contract.
   - Decide here: how a restart reaches a clean slate. With `init: true` a Node exit ends the
     container and its jobs. Scratch on a size-capped tmpfs makes restart clean (recommended; memory
     must cover concurrent ~100 MB+ targets). A persistent scratch volume instead needs a startup
-    sweep through job-uid helpers, since Node lacks `DAC_OVERRIDE` for 0700 job directories.
+    sweep through job-uid helpers, since Node lacks `DAC_OVERRIDE` for 0700 job directories (it has it since D15).
     2.28 now provisions the tmpfs (`/scratch`, root-owned 0711, exec, 4g default), so take that unless
     review says otherwise. Checked there: Node can create and chown job dirs, can't read or remove them;
     the job uid empties its own. Size the container memory limit for scratch plus processes.
@@ -372,7 +374,8 @@ D13 proposes the worker pipe contract.
     with a stub chown, and as root under D1's capabilities and `no-new-privileges` in
     `node:24.18.0-bookworm-slim` (real chown; owner and gid checked; Node gets `EACCES` writing into a
     handed-over directory). New CI step in `fprime-toolchain-service-tests` runs the latter. 33 pass.
-- [x] **2.10a. Enter scratch after dropping privileges** (`launcher.py`, 10–15 min)
+- [x] **2.10a. Enter scratch after dropping privileges** (`launcher.py`, 10–15 min; superseded by D15 in 2.11b:
+      `--cwd` and its tests were removed, and Node spawns in the job directory)
   - [x] Add `--cwd /abs/DIR` to the launcher (absolute only). It changes directory after the
         privilege checks, as the job uid, and fails closed (125) on error. Why: libuv `chdir`s
         before `setuid`, so as root without `DAC_OVERRIDE`/`DAC_READ_SEARCH` a 0700 job directory
@@ -408,7 +411,7 @@ D13 proposes the worker pipe contract.
   - Done: `service/src/job.ts`. `spawnJob(lease, "init" | "build", args)` runs
     `/usr/bin/python3 -I -S /opt/fprime/launcher.py --cwd <dir> -- /usr/bin/python3 -I -S <entry> ARGS`
     as `lease.id:lease.id`, `detached` (new session and group), cwd `/`, `shell: false`, three pipes.
-    `ENTRY_POINTS` holds the two image scripts; the cleanup helper joins in 2.11b (it doesn't exist yet).
+    `ENTRY_POINTS` holds the two image scripts. (Since D15 in 2.11b: no `--cwd`; the spawn cwd is the job directory.)
     The only override is a tests-only `script`. Environment, nothing of Node's: the rust image's `PATH`,
     `RUSTUP_HOME` (rustup's proxies need it) and `CARGO_HOME`, `CARGO_NET_OFFLINE=true`, and `HOME`,
     `TMPDIR`, `CARGO_TARGET_DIR` as `home`, `tmp`, `target` under the job directory (the worker creates
@@ -471,20 +474,50 @@ D13 proposes the worker pipe contract.
     is currently the job's deadline. 2.21 should give the job a shorter one so cleanup and a response fit
     before the route's 504. The fast job needs `python3` on PATH (ubuntu-latest has it).
 
-- [ ] **2.11b. Clean up before reusing a job's uid** (15–25 min)
+- [x] **2.11b. Clean up before reusing a job's uid** (15–25 min)
 
   Every job should start with fresh scratch and a uid that no other process is using.
   Node owns cleanup even if Python crashes before setup, during extraction or mid-build.
 
-  - [ ] Run D1 cleanup on every exit. Find and stop survivors under the leased uid, including
+  - [x] Run D1 cleanup on every exit. Find and stop survivors under the leased uid, including
         processes outside the group. Don't rely on Python's `finally`.
-  - [ ] Run a separate trusted helper as the job uid to empty the directory. Restore owner
-        permissions as needed without following symlinks or requiring filesystem overrides.
-  - [ ] After the helper exits, confirm cleanup. Pass the original lease once to `release`
-        so Node removes the empty directory, or to `quarantine` if cleanup is uncertain.
-  - [ ] Test interrupted builds, restrictive permissions, a symlink to another job,
+  - [x] ~~Run a separate trusted helper as the job uid to empty the directory.~~ Node empties it
+        (D15). Restore owner permissions as needed without following symlinks.
+  - [x] Confirm cleanup, then pass the original lease once to `release` so Node removes the
+        empty directory, or to `quarantine` if cleanup is uncertain.
+  - [x] Test interrupted builds, restrictive permissions, a symlink to another job,
         survivors, failed cleanup and supervisor restarts. Check for fresh scratch on
         retry, no early uid reuse and no changes to unrelated files.
+  - First built with a Python helper run as the job uid (Node had no `DAC_OVERRIDE`), then replaced
+    on review by D15: Node gets `DAC_OVERRIDE` and `FOWNER` (overlay and CI root step) and cleans up
+    itself. That also removed 2.10a's `--cwd`: `spawnJob` now spawns with the job directory as cwd.
+  - Done: `LeasePool.cleanUp(lease)` in `lease.ts`. It consumes the lease before its first await, so a
+    stale or repeated call throws and can't touch a directory leased again since. Then: SIGKILL every
+    process whose `/proc/<pid>/status` has the id among its real, effective, saved or fs uids or gids,
+    rescanning until none is left, zombies included (init reaps them), for at most `STOP_MS` (10 s).
+    Then `fs.rm(<dir>/<entry>, { recursive: true })` for each entry: paths come only from the held lease;
+    `fs.rm` lstats and unlinks symlinks rather than following them; nothing of the job runs and no other
+    uid can enter the 0700 directory, so the tree holds still. Then `rmdir` and free the id. Any failure
+    quarantines and returns `{ released: false, reason }`; success is `{ released: true }`. `release`
+    stays for a lease nothing ran as. `runJob(pool, entry, args, options)` in `job.ts` acquires, spawns,
+    supervises and cleans up on every way out, a failed spawn included (rethrown after cleanup). 2.21
+    uses it. Kills are by pid, so a pid reused between scan and kill could be hit (microseconds; Node has
+    no pidfd), marked `ponytail:`.
+    `test/cleanup.test.ts` (container only): job a is aborted while it hangs, after leaving nested
+    directories and files at mode 0/0500, a mode-0 and a sticky directory, its own directory at mode 0, a
+    setsid child, and symlinks to job b's directory and file and to a directory and file a's uid owns
+    outside scratch. Meanwhile job b keeps running. `cleanUp(a)` releases; the survivor is gone; the outside
+    files, b's process and b's scratch are untouched; the reacquired id lists empty scratch. A stale lease
+    for an id now held by a running job is refused, and that job and its file are untouched. A directory
+    replaced by a file quarantines (`ENOTDIR`), leaves the file, and `acquire` is `Busy`. `runJob`
+    releases after a normal exit with an orphan and after a stubborn timeout; the next job sees empty
+    scratch. Restart leftovers are `lease.test.ts`'s (`open` quarantines them). Each of these fails a
+    test: no `FOWNER` (sticky directory), no `DAC_OVERRIDE`, no process stop, following symlinks
+    (`realpath` before `rm`), consuming the lease after the work. The lease test's `EACCES` check and
+    the job test's `--cwd` case went with D15. 26 pass in the root container, 44 in `npm test` on macOS,
+    16 launcher tests in `rust:1.100.0-bookworm`. `actionlint` clean.
+  - Left for 2.11c: entries the uid leaves in `/tmp` or `/dev/shm` outside its directory. Cleanup
+    doesn't sweep them yet.
 
 - [ ] **2.11c. Check that concurrent jobs stay isolated** (15–25 min)
 
@@ -780,7 +813,7 @@ D13 proposes the worker pipe contract.
         See the checks already run below for the mounts, health and network settings.
   - [ ] Repeat 2.8a and the 2.11b–c cleanup and concurrency tests without filesystem overrides.
         Check the leased uid, default filtering, internal network and private target.
-        Expect exactly D1's four effective capabilities on Node and zero on Python, Git and Cargo.
+        Expect exactly D1's six effective capabilities on Node (D15) and zero on Python, Git and Cargo.
   - [ ] Use 2.12b and 2.23 measurements to document configurable defaults and check a heavy
         build fits. Keep one Action worker for alpha (D12). Test the service directly for
         concurrency. Skip per-user quotas and request throttling.
@@ -1063,7 +1096,7 @@ test each new entry point in its own commit. Use the Actions API version from 2.
 
 | # | Decision | Status |
 |---|---|---|
-| D1 | Integrity-first subprocess isolation. Node supervises jobs with four capabilities. Each job or LSP session gets a distinct temporary uid/gid. | Agreed for alpha on 2026-12-14. Runtime checks pending. |
+| D1 | Integrity-first subprocess isolation. Node supervises jobs with six capabilities (four, plus two from D15). Each job or LSP session gets a distinct temporary uid/gid. | Agreed for alpha on 2026-12-14. Runtime checks pending. |
 | D2 | The toolchain reads the workspace store through a read-only mount of the `workspace_file_store` volume; it never writes to it. Writes (init files, build artifacts) go through Actions and the workspace API. Supersedes "API only, never a mounted volume" (2026-12-14). | Accepted. Access-control trade-offs accepted. |
 | D3 | `cargo check` diagnostics run on save, as in VS Code. Unsaved text is never written to disk in the toolchain. | Chosen |
 | D4 | Each build uses a fresh snapshot of one commit and a fresh target seeded from read-only precompiled external dependencies in the image. Discard the writable copy after the build. One rust-analyzer per user per project reads live files with a separate session target. Keep `Cargo.lock` current and use `--locked`. | Option 1 selected for alpha. Validate Cargo reuse and cost in 2.23. UID allocation follows D1. |
@@ -1076,6 +1109,7 @@ test each new entry point in its own commit. Use the Actions API version from 2.
 | D11 | Stay on fprime-wasm 0.1.10 with two `fprime_macros` patches; move to 0.2 soon after it is final, tracking what changes in "Moving to fprime-wasm 0.2" | Approved |
 | D12 | Ship the alpha with one Action worker (`ACTION_MAX_WORKER_NUM` 1). Build the toolchain service and F Prime Actions for concurrency anyway, and test them with at least 2 workers. Multi-worker Actions in general need attention outside the F Prime work. | Decided 2026-12-15 |
 | D13 | Node supervises one sandboxed `fprime-project-build` worker per Build. Python owns Git through verification. | Agreed 2026-12-16. Pipe details proposed below. |
+| D15 | Give the Node supervisor `DAC_OVERRIDE` and `FOWNER` so it cleans up job scratch directly and spawns in the job directory. No cleanup helper, no launcher `--cwd`. Trade-off: no defense against bugs in trusted supervisor code touching job files; workspace and image stay read-only, jobs keep zero capabilities and distinct uids. | Decided 2026-12-16 (2.11b) |
 | D14 | Use a Python launcher. Retain Docker's default seccomp and defer an additional per-job filter for deployments accepting the access described below. | Accepted 2026-12-16: jobs may keep IP sockets and local reachability (2.8a). Host access closed with an isolated gateway. |
 
 ## Findings
@@ -1195,22 +1229,20 @@ D5 protects publication of the output file across concurrent builds.
    precondition (D5), then send the three fields in 2.5 over internal HTTP. The Action retains
    the precondition, caller's token, role and database connection.
 2. **Node supervisor.** Validate the request, lease a unique non-root uid/gid and create the
-   job directory. Node runs as container root with the four capabilities below. Keep network
+   job directory. Node runs as container root with the six capabilities below. Keep network
    listeners, client sockets and credentials out of child processes.
 3. **Launcher.** Node starts one process group under the leased uid/gid with an allowlisted
-   environment, pipes and a fixed trusted spawn cwd. The isolated Python launcher verifies
-   identity and inherited protections, applies limits, enters scratch as the job uid and
-   execs the worker in place. No additional launcher calls between build stages.
+   environment and pipes, in the job directory. The isolated Python launcher verifies
+   identity and inherited protections, applies limits and execs the worker in place. No additional launcher calls between build stages.
 4. **Python worker.** `fprime-project-build` pins the commit, reports its id, extracts that
    archive, finds the project and checks its dictionary. It seeds a private target, builds
    the selected sequence offline and verifies it. The worker streams logs and returns the
    bounded verified module. See D13 below.
 5. **Cleanup on every exit.** On completion, error, timeout, abort or disconnect, stop remaining
    job processes before cleanup. Use the process group for cancellation and check for survivors
-   under the leased uid. Group exit alone does not establish that the uid is idle. A trusted
-   helper under the job uid removes contents without following symlinks, restoring owner
-   permissions if necessary. Node removes the empty top-level directory from its own parent.
-   Wait for the helper to exit and confirm no processes or writable state remain before reuse.
+   under the leased uid. Group exit alone does not establish that the uid is idle. Once no
+   process of the uid remains, Node removes the directory's contents without following
+   symlinks (D15), then the directory itself. Confirm no processes or writable state remain before reuse.
    If uncertain, quarantine that lease. Restarting Node alone does not establish a clean slate.
 6. **Return and publish.** Node checks the worker result and exit status, maps diagnostics
    and returns success only after teardown. Only the Action publishes through the workspace
@@ -1233,7 +1265,7 @@ init: true
 security_opt:
   - no-new-privileges:true
 cap_drop: [ALL]
-cap_add: [SETUID, SETGID, CHOWN, KILL]
+cap_add: [SETUID, SETGID, CHOWN, KILL, DAC_OVERRIDE, FOWNER]
 ```
 
 | Supervisor capability | Purpose |
@@ -1242,10 +1274,13 @@ cap_add: [SETUID, SETGID, CHOWN, KILL]
 | `SETGID` | Set its gid and clear supplementary groups. |
 | `CHOWN` | Hand a newly created scratch directory to the job. |
 | `KILL` | Signal jobs running under other uids for cancellation and cleanup. |
+| `DAC_OVERRIDE` | Spawn in a 0700 job directory and delete what the job left, whatever modes it set (D15). |
+| `FOWNER` | Delete entries in sticky directories the job created (D15). |
 
-Leave `DAC_OVERRIDE` and `FOWNER` out. Only processes running as the leased uid work inside
-job directories. The worker sends results over a pipe. Keep a separate cleanup helper so
-teardown also works after a crash. If cleanup fails, retain the lease and report the failure.
+D15 replaced the job-uid cleanup helper: Node cleans up after the job's processes are gone, deriving
+paths only from leases it holds. That gives up a defense against bugs in Node itself touching job
+files; the root filesystem and `/ws` stay read-only. The worker sends results over a pipe. If
+cleanup fails, quarantine the lease and report the failure.
 
 #### Proposed alpha boundary (D14)
 
@@ -1288,7 +1323,7 @@ teardown also works after a crash. If cleanup fails, retain the lease and report
     `CAP_SYS_ADMIN` inside Docker.
   - setpriv plus prlimit alone would still need job identity and capability validation.
   - A container per build is out of scope.
-- **Limitations.** Jobs share the kernel. Unix sockets remain available. Node holds the four
+- **Limitations.** Jobs share the kernel. Unix sockets remain available. Node holds the six
   supervisor capabilities. A saturated container can delay unrelated jobs.
 
 ### Build worker pipes (D13, proposed for review)

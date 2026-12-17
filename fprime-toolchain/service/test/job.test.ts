@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { type ChildProcess, spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import net from "node:net";
@@ -93,17 +93,11 @@ describe("spawnJob", { skip: !inContainer && "needs the test container (root, D1
     const result = await run(await spawnJob(lease, "build", ["exit", "3"], { script: PROBE }));
     assert.deepEqual(result, { code: 3, stdout: "to stdout\n", stderr: "to stderr\n" });
   });
-
-  it("needs the launcher's --cwd: Node can't spawn in a job directory itself", async () => {
-    // Why spawnJob uses cwd "/": libuv changes directory before it drops root, and D1 gives Node no DAC_OVERRIDE.
-    const child = spawn("/bin/true", [], { cwd: lease.dir, uid: lease.id, gid: lease.id });
-    await assert.rejects(run(child), { code: "EACCES" });
-  });
 });
 
 describe("spawnJob outside the container", { skip: process.getuid?.() === 0 && "runs as non-root" }, () => {
   it("rejects when the process can't start", async () => {
     // A non-root Node can't take on another uid, so the spawn itself fails; nothing runs.
-    await assert.rejects(spawnJob({ id: 20000, dir: "/nonexistent" }, "build", [], { script: PROBE }), { code: "EPERM" });
+    await assert.rejects(spawnJob({ id: 20000, dir: "/" }, "build", [], { script: PROBE }), { code: "EPERM" });
   });
 });

@@ -8,7 +8,7 @@ each reviewed in 10–30 minutes. Each commit leaves the build and tests green.
 decisions or findings, and set "Next up". It is the hand-off between work sessions. This file is for the
 alpha branches only; remove it before anything merges to `develop`.
 
-**Next up:** 2.12a. 2.11c tested 2026-12-17, pending review. D15 (2026-12-16) gives
+**Next up:** 2.12b. 2.12a pending review. D15 (2026-12-16) gives
 Node `DAC_OVERRIDE` and `FOWNER`: it cleans job scratch itself, with no cleanup helper, and spawns in the job
 directory, so the launcher's `--cwd` (2.10a) is gone.
 D13 puts the build workflow in Python. D14 uses a standard-library Python launcher and
@@ -541,20 +541,22 @@ D13 proposes the worker pipe contract.
     for `process_vm_readv` and `process_vm_writev` returned `EPERM` across job uids. Merged Compose
     config checked. Confirm the real offline toolchain works with these mounts in 2.12b.
 
-- [ ] **2.12a. Package the launcher in the service image** (`Dockerfile`, 10–20 min)
+- [x] **2.12a. Package the launcher in the service image** (`Dockerfile`, 10–20 min)
 
-  The service image already runs Node and the M1 tools. Add the launcher so the next smoke
-  test can run a job without mounting a local copy of the script.
+  The service image now includes the launcher at the path Node uses to start jobs. The
+  launcher check at the top of the Dockerfile runs without any host mounts.
 
   - The overlay work in 2.28 (`d792a1958`) added `toolchain` (M1) and `service-deps`
     (`npm ci --omit=dev` on `node:24.18.0-bookworm-slim`). The default `service` stage copies
     `node` without npm, `node_modules`, `package.json` and `src/`. `.dockerignore` excludes
     host `node_modules`. M1 Init and Build passed for the Ref dictionary’s starter as uid 1000 and root.
-  - [ ] Copy the root-owned launcher to `/opt/fprime/launcher.py` in `service`. Test
-        `/usr/bin/python3 -I -S` with the image's standard library, Git and M1 scripts.
-        Avoid new Rust stages or pip dependencies.
-  - [ ] Keep `CMD node src/main.ts` and `USER 1000:1000` for plain `docker run`.
+  - [x] Copy `/opt/fprime/launcher.py` as root, mode `0444`. Python reads it with `-I -S`,
+        so it needs no execute bit or additional dependencies.
+  - [x] Keep `CMD node src/main.ts` and `USER 1000:1000` for plain `docker run`.
         Only the opt-in Compose overlay sets `user: "0:0"` so Node can lease uids (D1).
+  - Tested the service stage with a minimal Bookworm fixture on 2026-12-17. The launcher ran
+    Git and both M1 scripts (`--help`). Node's `runJob` also ran both scripts and released the
+    lease each time. Repeat the launcher check on the full toolchain image in 2.12b.
 
 - [ ] **2.12b. Smoke-test the runner before the Build worker exists** (15–20 min)
 

@@ -9,6 +9,14 @@
 #   health check:
 #   docker run --rm plandev-fprime-toolchain sh -c \
 #     'rustc -V && cargo -V && rust-analyzer --version && rustfmt -V && fprime-wasm --version && wasm-opt --version'
+#
+#   launcher check (no host mounts):
+#   docker run --rm --read-only --network none --security-opt no-new-privileges:true plandev-fprime-toolchain sh -ec '
+#     test "$(stat -c %u:%g:%a /opt/fprime/launcher.py)" = 0:0:444
+#     launch() { /usr/bin/python3 -I -S /opt/fprime/launcher.py -- "$@"; }
+#     launch /usr/bin/git --version
+#     launch /usr/bin/python3 -I -S /usr/local/bin/fprime-project-init --help
+#     launch /usr/bin/python3 -I -S /usr/local/bin/fprime-project-build --help'
 FROM rust:1.100.0-bookworm AS toolchain
 
 ARG FPRIME_WASM_VERSION=0.1.10
@@ -93,6 +101,7 @@ WORKDIR /app
 COPY --from=service-deps /app/node_modules ./node_modules
 COPY service/package.json ./
 COPY service/src ./src
+COPY --chown=0:0 --chmod=0444 launcher/launcher.py /opt/fprime/launcher.py
 
 USER 1000:1000
 CMD ["node", "src/main.ts"]

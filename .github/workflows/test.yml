@@ -117,10 +117,8 @@ jobs:
         run: npm --silent run test
       - name: Run Lease and Job Tests as Root
         # As Node runs in Compose (D1): root with only these six capabilities and no-new-privileges, so the
-        # real chown, setuid and cleanup of job-owned scratch run. As in
-        # the service image: the toolchain's base for /usr/bin/python3, the service stage's Node binary copied
-        # in, and the launcher where 2.12a installs it, mounted read-only until then. --init as in Compose, so
-        # killed orphans are reaped.
+        # real chown, setuid and cleanup of job-owned scratch run. Mount Node and the launcher read-only at
+        # their service image paths to avoid building the full toolchain here. --init reaps killed orphans.
         run: |
           docker run --rm -v "$RUNNER_TEMP":/out node:24.18.0-bookworm-slim cp /usr/local/bin/node /out/node
           docker run --rm --init --user 0:0 --read-only --cap-drop ALL --cap-add SETUID --cap-add SETGID \

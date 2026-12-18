@@ -74,8 +74,6 @@ public final class WorkspaceAppDriver {
       final var uriCompliance = UriCompliance.DEFAULT.with(
           "PLANDEV_WORKSPACE",
           UriCompliance.Violation.AMBIGUOUS_PATH_SEPARATOR);
-      config.jetty.modifyHttpConfiguration(http -> http.setUriCompliance(uriCompliance));
-      config.jetty.modifyServletContextHandler(handler -> handler.getServletHandler().setDecodeAmbiguousURIs(true));
 
       // Update Jetty Server
       config.jetty.modifyServer(server -> {

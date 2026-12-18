@@ -71,6 +71,21 @@ RUN cp -r "/opt/fprime/vendor/fprime_macros-${FPRIME_WASM_VERSION}" /opt/fprime/
  && printf '\n[patch.crates-io]\nfprime_macros = { path = "/opt/fprime/fprime_macros" }\n' >> /.cargo/config.toml \
  && chmod -R a+rX /opt/fprime
 
+# Use init's release profile and wasm flags. Stub the local code before compiling so we build the
+# host and target dependencies without generating bindings or linking a sequence. Let Cargo remove
+# just the temporary package, keeping the dependencies and their fingerprints for private job copies.
+RUN --network=none --mount=type=bind,source=empty-dictionary.json,target=/tmp/empty-dictionary.json \
+    fprime-wasm init /tmp/dependency_seed --dictionary /tmp/empty-dictionary.json \
+ && cd /tmp/dependency_seed \
+ && printf 'fn main() { let _ = fprime_build::generate; }\n' > build.rs \
+ && printf '#![no_std]\nuse fprime_core as _;\n' > src/lib.rs \
+ && export CARGO_TARGET_DIR=/opt/fprime/target-seed \
+ && cargo generate-lockfile --offline \
+ && cargo build --frozen --lib --release --features wasm --target wasm32v1-none \
+ && cargo clean --frozen --release --target wasm32v1-none -p dependency_seed \
+ && chmod -R a=rX "$CARGO_TARGET_DIR" \
+ && cd / && rm -rf /tmp/dependency_seed
+
 # Restriction profiles: `#[fprime_main(<name>)]` reads profile_<name>.toml from the project root. fprime-wasm
 # ships them in its example crate, not in the published crates, and `init` doesn't generate them, so they are
 # fetched here, pinned by checksum, for new projects to copy.

@@ -8,7 +8,7 @@ each reviewed in 10–30 minutes. Each commit leaves the build and tests green.
 decisions or findings, and set "Next up". It is the hand-off between work sessions. This file is for the
 alpha branches only; remove it before anything merges to `develop`.
 
-**Next up:** 2.19a. 2.18 built, pending review. D15 (2026-12-16) gives
+**Next up:** 2.19b. 2.19a built, pending review. D15 (2026-12-16) gives
 Node `DAC_OVERRIDE` and `FOWNER`: it cleans job scratch itself, with no cleanup helper, and spawns in the job
 directory, so the launcher's `--cwd` (2.10a) is gone.
 D13 puts the build workflow in Python. D14 uses a standard-library Python launcher and
@@ -704,7 +704,7 @@ D13 proposes the worker pipe contract.
     `rust:1.100.0-bookworm` as uid 20001. There, uid 20002 extracted a root-owned repo at `/ws a`
     with `env -i`.
 
-- [ ] **2.18. Check the snapshot dictionary against the parcel** (10–15 min)
+- [x] **2.18. Check the snapshot dictionary against the parcel** (10–15 min)
 
   Every package uses the same parcel dictionary. Stop before compilation on a mismatch
   and tell the user which commit failed and how to fix it.
@@ -723,20 +723,24 @@ D13 proposes the worker pipe contract.
   Compile common dependencies once so jobs can reuse them without relying on files
   from a previous build.
 
-  - [ ] Build a trusted dependency-only fixture offline with M1's pinned tools, vendor paths
-        and patches. Match the generated manifest, lockfile, Cargo config, features and release
-        target. Include host build dependencies, proc macros and wasm dependencies.
-  - [ ] Store outputs and Cargo fingerprints in a read-only image directory. Check that a job
-        can't modify it. Keep all local crates, including dictionary bindings, helpers and
-        sequence wasm, out of the image cache.
+  - [x] Run `fprime-wasm init` with an empty dictionary to get the release profile and wasm
+        flags. Stub the build script and library, resolve offline from M1's pinned, patched
+        crates and build only the library. `cargo clean -p dependency_seed` removes the
+        temporary package, leaving external dependencies and fingerprints in `/opt/fprime/target-seed`.
+  - [x] Add smoke checks for read-only access as the job uid, host, macro and wasm artifacts,
+        and no fixture or sequence outputs. Run `./fprime-toolchain/smoke-test` in Docker on review.
+        Locally a private copy reused 29 dependencies and produced byte-identical verified
+        MathDeployment wasm. Cargo rebuilt `fprime_core` because the project-local linker's
+        absolute path changed. Keep each project's linker and measure reuse again in 2.23.
 
 - [ ] **2.19b. Give each build a private copy of the dependencies** (20–25 min)
 
   Two builds of the same project should be able to update their own Cargo targets
   concurrently without a shared writable cache or a per-project lock.
 
-  - [ ] In Python, copy the image cache into a fresh, writable `CARGO_TARGET_DIR` in scratch.
-        Preserve timestamps, never hard-link to the cache and remove partial copies on error.
+  - [ ] In Python, copy `/opt/fprime/target-seed` into a fresh `CARGO_TARGET_DIR` in scratch.
+        Preserve timestamps and restore owner write permission on copied files and directories.
+        Never hard-link to the cache. Remove partial copies on error.
   - [ ] Seed two targets concurrently. Change one and verify the other and the image stay
         unchanged. Discard targets on completion or abort. Test real concurrent builds in 2.23.
 

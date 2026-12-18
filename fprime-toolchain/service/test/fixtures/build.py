@@ -12,6 +12,14 @@ for mount in ('/', '/ws', '/tmp'):
     assert os.statvfs(mount).f_flag & os.ST_RDONLY, f'{mount} is writable'
 assert not os.path.ismount('/dev/shm')
 
+seed = Path('/opt/fprime/target-seed')
+for path in (seed, *seed.rglob('*')):
+    assert not os.access(path, os.W_OK), f'{path} is writable'
+    assert 'dependency_seed' not in path.name and path.suffix != '.wasm', path
+assert any((seed / 'release').rglob('libfprime_build-*.rlib'))
+assert any((seed / 'release').rglob('libfprime_macros-*.so'))
+assert any((seed / 'wasm32v1-none/release').rglob('libfprime_core-*.rlib'))
+
 for name in ('HOME', 'TMPDIR', 'CARGO_TARGET_DIR'):
     directory = Path(os.environ[name])
     assert directory.parent == Path.cwd()

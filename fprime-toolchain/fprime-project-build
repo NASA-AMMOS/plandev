@@ -16,6 +16,7 @@ Don't run two at once with the same CARGO_TARGET_DIR: both builds write target/.
 publish the other's module. The caller serializes them (the service: a mutex per user and project).
 """
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -186,6 +187,21 @@ def extract_commit(repo, commit, source):
         raise
 
 
+def check_dictionary(snapshot: Path, expected_hash: str):
+    """Hash the shared dictionary exactly as committed, before running any project code."""
+    try:
+        with (snapshot / 'dictionary/commands.json').open('rb') as dictionary:
+            actual_hash = hashlib.file_digest(dictionary, 'sha256').hexdigest()
+    except (FileNotFoundError, NotADirectoryError, IsADirectoryError):
+        raise JobError('DICTIONARY_MISMATCH',
+                       'Missing dictionary/commands.json. Restore the file and run Sync Dictionary.') from None
+    except OSError as err:
+        raise JobError('INTERNAL', f'Cannot read dictionary/commands.json ({err.strerror})') from None
+    if actual_hash != expected_hash:
+        raise JobError('DICTIONARY_MISMATCH',
+                       'The committed dictionary differs from the parcel. Run Sync Dictionary and rebuild.')
+
+
 def job():
     """One Build (D13): a JSON request on stdin, newline-delimited JSON on stdout, logs on stderr.
     Runs in the fresh job directory Node made. HOME, TMPDIR and CARGO_TARGET_DIR point inside it."""
@@ -200,15 +216,17 @@ def job():
     # Before any project code runs: Node keeps this id whatever happens next.
     emit({'commit': commit})
     try:
-        extract_commit(request['repo'], commit, 'source')
+        snapshot = Path('source').absolute()
+        extract_commit(request['repo'], commit, snapshot)
         try:
-            find_project(Path('source').absolute(), request['sequencePath'])
+            find_project(snapshot, request['sequencePath'])
         except (ValueError, FileNotFoundError) as err:
             raise JobError('SEQUENCE_NOT_FOUND', str(err)) from None
+        check_dictionary(snapshot, request['dictionaryHash'])
     except JobError as err:
         emit({'error': err.code, 'message': str(err)})
         sys.exit(1)
-    # 2.18–2.22a: check the dictionary, build and verify the project find_project chose.
+    # 2.19b–2.22a: seed the target, build and verify the project find_project chose.
 
 
 def fail(message):

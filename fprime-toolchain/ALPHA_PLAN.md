@@ -8,7 +8,7 @@ each reviewed in 10–30 minutes. Each commit leaves the build and tests green.
 decisions or findings, and set "Next up". It is the hand-off between work sessions. This file is for the
 alpha branches only; remove it before anything merges to `develop`.
 
-**Next up:** 2.18. 2.17 built, pending review. D15 (2026-12-16) gives
+**Next up:** 2.19a. 2.18 built, pending review. D15 (2026-12-16) gives
 Node `DAC_OVERRIDE` and `FOWNER`: it cleans job scratch itself, with no cleanup helper, and spawns in the job
 directory, so the launcher's `--cwd` (2.10a) is gone.
 D13 puts the build workflow in Python. D14 uses a standard-library Python launcher and
@@ -665,7 +665,7 @@ D13 proposes the worker pipe contract.
     root-owned repo at `/ws a` from a 0700 job dir with `env -i`. M1 CLI checked with `--help` and a
     missing sequence; the full `smoke-test` was not rerun (its code path is unchanged).
 
-- [ ] **2.17. Extract the pinned commit into scratch** (20–30 min)
+- [x] **2.17. Extract the pinned commit into scratch** (20–30 min)
 
   Build from a private copy of the pinned tree. Dirty edits, later saves and deletions
   in the live workspace must have no effect on that copy.
@@ -709,13 +709,14 @@ D13 proposes the worker pipe contract.
   Every package uses the same parcel dictionary. Stop before compilation on a mismatch
   and tell the user which commit failed and how to fix it.
 
-  - [ ] Resolve `dictionary/commands.json` from the snapshot root, even for nested packages.
-        Compare the SHA-256 of its exact bytes with the Action's `dictionaryHash`. On a
-        missing file or mismatch, return `DICTIONARY_MISMATCH` with the pinned id and a
-        message naming Sync Dictionary.
-  - [ ] Test whitespace changes, a changed parcel, a missing dictionary and a later live edit.
-        A matching package-local copy must never mask a root mismatch. Use a stand-in
-        for Cargo to prove it never runs on failure.
+  - [x] After package discovery, `check_dictionary` streams the snapshot root's
+        `dictionary/commands.json` through SHA-256 without parsing it. Compare the result with
+        `dictionaryHash`. A missing file or mismatch emits `DICTIONARY_MISMATCH` after
+        the pin and names Sync Dictionary. Other read errors return `INTERNAL`.
+  - [x] Test a changed parcel, whitespace, a missing file, a matching package-local copy
+        and a dirty live dictionary. Neither Cargo nor fprime-wasm runs on mismatch.
+        23 worker tests pass on Python 3.11. A separate MathDeployment check advanced
+        HEAD after the pin. Only the next job saw the changed dictionary.
 
 - [ ] **2.19a. Precompile external dependencies in the image** (`Dockerfile`, 20–30 min)
 

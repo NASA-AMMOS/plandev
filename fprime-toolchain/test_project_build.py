@@ -1,4 +1,5 @@
 """Run from fprime-toolchain with python3 -B -m unittest -v test_project_build."""
+import hashlib
 import io
 import json
 import os
@@ -198,7 +199,7 @@ class Extract(unittest.TestCase):
 
 
 class Job(unittest.TestCase):
-    """--job through extraction (2.16, 2.17), run as Node runs it: -I -S, fresh cwd, nothing on stdin but the request."""
+    """--job through the dictionary check (2.16–2.18), run as Node runs it: -I -S, fresh cwd, request on stdin."""
 
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -218,10 +219,11 @@ class Job(unittest.TestCase):
         self.git('commit', '-q', '-m', name)
         return self.git('rev-parse', 'HEAD')
 
-    def run_job(self, data=None, path=os.environ['PATH'], sequence='flight/src/bin/run.rs'):
+    def run_job(self, data=None, path=os.environ['PATH'], sequence='flight/src/bin/run.rs', dictionary=b'{}'):
         job = Path(tempfile.mkdtemp(dir=self.temp, prefix='job-'))
         if data is None:
-            data = json.dumps({'repo': str(self.repo), 'sequencePath': sequence, 'dictionaryHash': 'x'})
+            data = json.dumps({'repo': str(self.repo), 'sequencePath': sequence,
+                               'dictionaryHash': hashlib.sha256(dictionary).hexdigest()})
         result = subprocess.run([sys.executable, '-I', '-S', str(SCRIPT), '--job'], cwd=job,
                                 input=data if isinstance(data, bytes) else data.encode(), capture_output=True,
                                 env={'PATH': path, 'HOME': str(job / 'home'), 'TMPDIR': str(job / 'tmp')})
@@ -286,6 +288,36 @@ class Job(unittest.TestCase):
         self.assertEqual(find_project(source, 'flight/src/bin/run.rs'), (source / 'flight', 'run'))
         self.assertEqual(stat.S_IMODE((source / 'flight/.cargo/wasm-link').stat().st_mode), 0o700)
         self.assertEqual(stat.S_IMODE((source / 'flight/.cargo/config.toml').stat().st_mode), 0o600)
+
+    def test_dictionary_uses_committed_bytes(self):
+        pinned = self.commit_workspace()
+        (self.repo / 'dictionary/commands.json').write_text('{"later":true}')
+        code, records, _ = self.run_job()
+        self.assertEqual((code, records), (0, [{'commit': pinned}]))
+
+    def test_missing_or_different_dictionary_stops_before_build(self):
+        self.commit_workspace()
+        # A matching package-local dictionary must not hide a stale or missing shared one.
+        (self.repo / 'flight/dictionary').mkdir()
+        pinned = self.commit('flight/dictionary/commands.json', '{}')
+        marker = self.temp / 'build-started'
+        for tool in ('cargo', 'fprime-wasm'):
+            stub = self.temp / tool
+            stub.write_text(f'#!/bin/sh\ntouch "{marker}"\nexit 1\n')
+            stub.chmod(0o755)
+
+        def expect_mismatch(commit, parcel):
+            code, records, _ = self.run_job(dictionary=parcel, path=f'{self.temp}:{os.environ["PATH"]}')
+            pin, error = records
+            self.assertEqual((code, pin, error['error']), (1, {'commit': commit}, 'DICTIONARY_MISMATCH'))
+            self.assertIn('Sync Dictionary', error['message'])
+            self.assertFalse(marker.exists())
+
+        expect_mismatch(pinned, b'{"later":true}')
+        expect_mismatch(self.commit('dictionary/commands.json', '{}\n'), b'{}')
+        self.git('rm', 'dictionary/commands.json')
+        self.git('commit', '-q', '-m', 'remove shared dictionary')
+        expect_mismatch(self.git('rev-parse', 'HEAD'), b'{}')
 
     def test_missing_sequence_after_pinning(self):
         pinned = self.commit_workspace()

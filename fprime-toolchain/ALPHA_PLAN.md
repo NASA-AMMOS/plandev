@@ -8,7 +8,7 @@ each reviewed in 10–30 minutes. Each commit leaves the build and tests green.
 decisions or findings, and set "Next up". It is the hand-off between work sessions. This file is for the
 alpha branches only; remove it before anything merges to `develop`.
 
-**Next up:** 2.15a. 2.14 pending review. D15 (2026-12-16) gives
+**Next up:** 2.15b. 2.15a pending review. D15 (2026-12-16) gives
 Node `DAC_OVERRIDE` and `FOWNER`: it cleans job scratch itself, with no cleanup helper, and spawns in the job
 directory, so the launcher's `--cwd` (2.10a) is gone.
 D13 puts the build workflow in Python. D14 uses a standard-library Python launcher and
@@ -609,16 +609,19 @@ D13 proposes the worker pipe contract.
         to `runJob` as `input` when wiring Build (2.22c, 2.26). Python handles Git and project
         discovery. Node makes no workspace service call.
 
-- [ ] **2.15a. Find the selected sequence's project in Python** (15–20 min)
+- [x] **2.15a. Find the selected sequence's project in Python** (15–20 min)
 
   A workspace can contain nested projects with identically named sequences. Use the
   sequence's path in the snapshot to pick the right project.
 
-  - [ ] Given a snapshot root and `sequencePath`, reject absolute paths, traversal, reserved
-        segments, symlinks and escapes. Stop at the nearest ancestor `Cargo.toml` within the
-        snapshot and require `src/bin/<name>.rs` relative to that manifest.
-  - [ ] Test temporary trees with nested projects, duplicate names, a missing manifest,
-        a sibling directory and invalid names. Leave Init file validation to 2.20.
+  - [x] `find_project` accepts `src/bin/<name>.rs` or `src/bin/<name>/main.rs` under the
+        nearest `Cargo.toml`. Both select `--bin <name>` (2.22a). Keep Init's name rule and
+        reject reserved names, absolute paths, traversal, links and helper modules.
+  - [x] `python3 -B -m unittest -v test_project_build` covers nested and sibling projects,
+        duplicate names, missing or shadowing manifests, invalid paths and symlink escapes.
+        Call the helper after extraction in 2.17. Init file validation stays in 2.20.
+  - [x] Built both layouts locally with the M1 command and a shared MathDeployment crate.
+        Native verification passed for two packages' distinct `startup.wasm` files.
 
 - [ ] **2.15b. Run Python worker tests in CI** (10–15 min)
 
@@ -1022,6 +1025,8 @@ test each new entry point in its own commit. Use the Actions API version from 2.
         create and replace. Never refresh the ETag or retry a conflict.
   - [ ] On conflict return `FAILED` with `PUBLICATION_CONFLICT`, the built SHA, output path
         and a clear message. Keep other errors distinct.
+  - [ ] Test both layouts from 2.15a. For `src/bin/startup/main.rs`, read the precondition
+        and publish at the package's `out/startup.wasm`. Reject sibling modules before lookup.
 
 - [ ] **2.36b. Test two builds publishing to the same path** (15–25 min)
 

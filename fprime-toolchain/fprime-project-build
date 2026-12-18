@@ -17,10 +17,64 @@ publish the other's module. The caller serializes them (the service: a mutex per
 import argparse
 import json
 import os
+from pathlib import Path
+import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
+
+
+# WorkspacePaths.validatePath reserves these names even with an extension. Check raw
+# segments before pathlib can collapse empty components or ".".
+RESERVED = re.compile(r'(?:\.git(?:ignore|attributes|modules)?|\.seqdev|con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)',
+                      re.IGNORECASE)
+FORBIDDEN = re.compile(r'[|<>:"?*%#\\\x00-\x1f\x7f-\x9f]')
+# Same sequence names as Init in service/src/payloads.ts.
+SEQUENCE_NAME = re.compile(r'[A-Za-z][A-Za-z0-9_-]{0,63}')
+
+
+def find_project(snapshot: Path, sequence_path: str) -> tuple[Path, str]:
+    """Return (project directory, bin name) in the private snapshot, before any project code runs."""
+    parts = sequence_path.split('/')
+    for part in parts:
+        if not part or part.endswith(('.', ' ')) or RESERVED.match(part) or FORBIDDEN.search(part):
+            raise ValueError('invalid workspace path segment')
+
+    # Cargo names a multi-file bin after its directory. A flat main.rs is still named "main".
+    match parts:
+        case [*_, 'src', 'bin', filename] if filename.endswith('.rs'):
+            name = filename.removesuffix('.rs')
+            depth = 3
+        case [*_, 'src', 'bin', name, 'main.rs']:
+            depth = 4
+        case _:
+            raise ValueError('expected src/bin/<name>.rs or src/bin/<name>/main.rs')
+    if not SEQUENCE_NAME.fullmatch(name):
+        raise ValueError('invalid sequence name')
+
+    # Check each parent before descending. lstat lets us reject even links within the snapshot.
+    source = snapshot
+    for part in parts:
+        if not stat.S_ISDIR(source.lstat().st_mode):
+            raise ValueError('expected a directory in the sequence path')
+        source = source / part
+    if not stat.S_ISREG(source.lstat().st_mode):
+        raise ValueError('expected a regular sequence file')
+
+    # Only the directory above src/bin can own this sequence. A nearer manifest
+    # shadows it, and a more distant one cannot satisfy the required layout.
+    project = source.parents[depth - 1]
+    for directory in source.parents[:depth]:
+        try:
+            mode = (directory / 'Cargo.toml').lstat().st_mode
+        except FileNotFoundError:
+            continue
+        if not stat.S_ISREG(mode) or directory != project:
+            raise ValueError('expected the nearest Cargo.toml directly above src/bin')
+        return project, name
+    raise FileNotFoundError('no Cargo.toml for the selected sequence')
 
 
 def fail(message):
@@ -30,7 +84,7 @@ def fail(message):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     parser.add_argument('project')
-    parser.add_argument('sequence', help='the name of a src/bin/<sequence>.rs')
+    parser.add_argument('sequence', help='the name of src/bin/<name>.rs or src/bin/<name>/main.rs')
     parser.add_argument('--out', help='where <sequence>.wasm goes; default <project>/out')
     args = parser.parse_args()
 
@@ -39,11 +93,12 @@ def main():
     out = os.path.abspath(args.out or f'{project}/out')
     artifact = f'{out}/{sequence}.wasm'
 
-    # Each src/bin/*.rs is a sequence (Cargo discovers them; there are no [[bin]] entries). Checking the
-    # file first gives a clearer message than Cargo's "no bin target named", and keeps a name with a `/`
-    # or `..` out of the paths below.
-    if '/' in sequence or not os.path.isfile(f'{project}/src/bin/{sequence}.rs'):
-        fail(f'no sequence `{sequence}`: expected {project}/src/bin/{sequence}.rs')
+    # The CLI takes a bin name, so keep it to one path component before checking either layout.
+    if '/' in sequence or sequence in ('', '.', '..'):
+        fail('expected a sequence name')
+    bins = Path(project) / 'src/bin'
+    if not (bins / f'{sequence}.rs').is_file() and not (bins / sequence / 'main.rs').is_file():
+        fail(f'no sequence `{sequence}`: expected {bins}/{sequence}.rs or {bins}/{sequence}/main.rs')
 
     def kept():
         return f'; the preexisting {artifact} has not been changed' if os.path.exists(artifact) else ''

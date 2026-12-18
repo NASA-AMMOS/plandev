@@ -44,6 +44,14 @@ spec:
               value: postgres
             - name: PLANDEV_DB_PORT
               value: "5432"
+            # Optional TLS to Postgres, see deployment/Environment.md#database-tls. Put the CA bundle in a ConfigMap
+            # or Secret (kubectl create configmap plandev-db-ca --from-file=db-ca.pem) and mount it read-only:
+            #   volumeMounts: [{name: plandev-db-ca, mountPath: /etc/plandev/certs, readOnly: true}]
+            #   volumes: [{name: plandev-db-ca, configMap: {name: plandev-db-ca}}]
+            # - name: PLANDEV_DB_SSL_MODE
+            #   value: verify-full
+            # - name: PLANDEV_DB_SSL_ROOT_CERT
+            #   value: /etc/plandev/certs/db-ca.pem
             - name: PLANDEV_DB
               value: plandev
             - name: GATEWAY_DB_USER

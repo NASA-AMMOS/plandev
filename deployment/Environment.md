@@ -11,6 +11,7 @@ This document provides detailed information about environment variables for each
 - [PlanDev UI](#plandev-ui)
 - [Hasura](#hasura)
 - [Postgres](#postgres)
+- [Database TLS](#database-tls)
 
 ## PlanDev Gateway
 
@@ -23,6 +24,8 @@ See the [environment variables document](https://github.com/NASA-AMMOS/plandev-g
 | `PLANDEV_DB`                          | The name of the PlanDev DB                                                                                                  | `string`  | plandev                         |
 | `PLANDEV_DB_HOST`                     | The DB instance that Merlin will connect with                                                                               | `string`  | postgres                        |
 | `PLANDEV_DB_PORT`                     | The DB instance port number that Merlin will connect with                                                                   | `number`  | 5432                            |
+| `PLANDEV_DB_SSL_MODE`                 | TLS mode for Postgres connections: `disable`, `require`, `verify-ca` or `verify-full`. See [Database TLS](#database-tls)    | `string`  | (unset)                         |
+| `PLANDEV_DB_SSL_ROOT_CERT`            | Path to a PEM CA certificate (bundle) used to verify the Postgres server. Required for `verify-ca` and `verify-full`        | `string`  | (unset)                         |
 | `JAVA_OPTS`                           | Configuration for Merlin's logging level and output file                                                                    | `string`  | log level: warn. output: stderr |
 | `MERLIN_PORT`                         | Port number for the Merlin server                                                                                           | `number`  | 27183                           |
 | `MERLIN_LOCAL_STORE`                  | Local storage for Merlin in the container                                                                                   | `string`  | /usr/src/app/merlin_file_store  |
@@ -39,6 +42,8 @@ See the [environment variables document](https://github.com/NASA-AMMOS/plandev-g
 | `PLANDEV_DB`                             | The name of the PlanDev DB                                                                                                  | `string` | plandev                                      |
 | `PLANDEV_DB_HOST`                        | The DB instance that Merlin will connect with                                                                               | `string` | postgres                                     |
 | `PLANDEV_DB_PORT`                        | The DB instance port number that Merlin will connect with                                                                   | `number` | 5432                                         |
+| `PLANDEV_DB_SSL_MODE`                    | TLS mode for Postgres connections: `disable`, `require`, `verify-ca` or `verify-full`. See [Database TLS](#database-tls)    | `string` | (unset)                                      |
+| `PLANDEV_DB_SSL_ROOT_CERT`               | Path to a PEM CA certificate (bundle) used to verify the Postgres server. Required for `verify-ca` and `verify-full`        | `string` | (unset)                                      |
 | `JAVA_OPTS`                              | Configuration for Merlin's logging level and output file                                                                    | `string` | log level: warn. output: stderr              |
 | `MERLIN_WORKER_LOCAL_STORE`              | The local storage as for the Merlin container                                                                               | `string` | /usr/src/app/merlin_file_store               |
 | `MERLIN_DB_USER`                         | Username of the Merlin DB User                                                                                              | `string` | merlin_service                               |
@@ -53,6 +58,8 @@ See the [environment variables document](https://github.com/NASA-AMMOS/plandev-g
 | `PLANDEV_DB`                  | The name of the PlanDev DB                                       | `string` | plandev                         |
 | `PLANDEV_DB_HOST`             | The DB instance that the Scheduler will connect with             | `string` | postgres                        |
 | `PLANDEV_DB_PORT`             | The DB instance port number that the Scheduler will connect with | `number` | 5432                            |
+| `PLANDEV_DB_SSL_MODE`         | TLS mode for Postgres connections: `disable`, `require`, `verify-ca` or `verify-full`. See [Database TLS](#database-tls) | `string` | (unset)                         |
+| `PLANDEV_DB_SSL_ROOT_CERT`    | Path to a PEM CA certificate (bundle) used to verify the Postgres server. Required for `verify-ca` and `verify-full` | `string` | (unset)                         |
 | `HASURA_GRAPHQL_ADMIN_SECRET` | The admin secret for Hasura which gives admin access if used.    | `string` |                                 |
 | `JAVA_OPTS`                   | Configuration for the scheduler's logging level and output file  | `string` | log level: warn. output: stderr |
 | `MERLIN_GRAPHQL_URL`          | URI of the Merlin graphql interface to call                      | `string` | http://hasura:8080/v1/graphql   |
@@ -67,6 +74,8 @@ See the [environment variables document](https://github.com/NASA-AMMOS/plandev-g
 | `PLANDEV_DB`                       | The name of the PlanDev DB                                                                              | `string` | plandev                          |
 | `PLANDEV_DB_HOST`                  | The DB instance that the Scheduler will connect with                                                    | `string` | postgres                         |
 | `PLANDEV_DB_PORT`                  | The DB instance port number that the Scheduler will connect with                                        | `number` | 5432                             |
+| `PLANDEV_DB_SSL_MODE`              | TLS mode for Postgres connections: `disable`, `require`, `verify-ca` or `verify-full`. See [Database TLS](#database-tls) | `string` | (unset)                          |
+| `PLANDEV_DB_SSL_ROOT_CERT`         | Path to a PEM CA certificate (bundle) used to verify the Postgres server. Required for `verify-ca` and `verify-full` | `string` | (unset)                          |
 | `HASURA_GRAPHQL_ADMIN_SECRET`      | The admin secret for Hasura which gives admin access if used.                                           | `string` |                                  |
 | `JAVA_OPTS`                        | Configuration for the scheduler's logging level and output file                                         | `string` | log level: warn. output: stderr  |
 | `MERLIN_GRAPHQL_URL`               | URI of the Merlin graphql interface to call                                                             | `string` | http://hasura:8080/v1/graphql    |
@@ -83,6 +92,8 @@ See the [environment variables document](https://github.com/NASA-AMMOS/plandev-g
 | `PLANDEV_DB`                  | The name of the PlanDev DB                                                                    | `string` | plandev                            |
 | `PLANDEV_DB_HOST`             | Hostname of Postgres instance                                                                 | `string` | postgres                           |
 | `PLANDEV_DB_PORT`             | Port of Postgres instance                                                                     | `number` | 5432                               |
+| `PLANDEV_DB_SSL_MODE`         | TLS mode for Postgres connections: `disable`, `require`, `verify-ca` or `verify-full`. See [Database TLS](#database-tls) | `string` | (unset)                            |
+| `PLANDEV_DB_SSL_ROOT_CERT`    | Path to a PEM CA certificate (bundle) used to verify the Postgres server. Required for `verify-ca` and `verify-full` | `string` | (unset)                            |
 | `HASURA_GRAPHQL_ADMIN_SECRET` | The admin secret for Hasura which gives admin access if used.                                 | `string` |                                    |
 | `LOG_FILE`                    | Either an output filepath to log to, or 'console'                                             | `string` | console                            |
 | `LOG_LEVEL`                   | Logging level for filtering logs                                                              | `string` | warn                               |
@@ -99,6 +110,8 @@ See the [environment variables document](https://github.com/NASA-AMMOS/plandev-g
 | `PLANDEV_DB`                            | The name of the PlanDev DB                                               | `string` | plandev                       |
 | `PLANDEV_DB_HOST`                       | Hostname of Postgres instance                                            | `string` | postgres                      |
 | `PLANDEV_DB_PORT`                       | Port of Postgres instance                                                | `number` | 5432                          |
+| `PLANDEV_DB_SSL_MODE`                   | TLS mode for Postgres connections: `disable`, `require`, `verify-ca` or `verify-full`. See [Database TLS](#database-tls) | `string` | (unset)                       |
+| `PLANDEV_DB_SSL_ROOT_CERT`              | Path to a PEM CA certificate (bundle) used to verify the Postgres server. Required for `verify-ca` and `verify-full` | `string` | (unset)                       |
 | `SEQUENCING_DB_USER`                    | Username of the Sequencing DB User                                       | `string` | sequencing_service            |
 | `SEQUENCING_DB_PASSWORD`                | Password of the Sequencing DB User                                       | `string` |                               |
 | `WORKSPACE_STORE`                       | Local storage for Workspace files within the contaner                    | `string` | /usr/src/ws                   |
@@ -119,6 +132,8 @@ Plandev UI container to the same value, or else the UI will not behave correctly
 | `PLANDEV_DB`                  | The name of the PlanDev DB                                                                                    | `string` | plandev                        |
 | `PLANDEV_DB_HOST`             | Hostname of Postgres instance                                                                                 | `string` | postgres                       |
 | `PLANDEV_DB_PORT`             | Port of Postgres instance                                                                                     | `number` | 5432                           |
+| `PLANDEV_DB_SSL_MODE`         | TLS mode for Postgres connections: `disable`, `require`, `verify-ca` or `verify-full`. See [Database TLS](#database-tls) | `string` | (unset)                        |
+| `PLANDEV_DB_SSL_ROOT_CERT`    | Path to a PEM CA certificate (bundle) used to verify the Postgres server. Required for `verify-ca` and `verify-full` | `string` | (unset)                        |
 | `ACTION_COOKIE_NAMES`         | Comma-separated list of browser cookie names to extract and forward to actions as secrets (e.g. `ssosession`) | `string` |                                |
 | `ACTION_CORS_ALLOWED_ORIGIN`  | Allowed CORS origin for the action server. If unset, reflects the request's `Origin` header                   | `string` |                                |
 | `ACTION_DB_USER`              | Username of the Action Server DB User                                                                         | `string` |                                |
@@ -169,3 +184,46 @@ The default PlanDev deployment uses the default Postgres environment. See the [D
 | `SEQUENCING_DB_PASSWORD` | Password of the Sequencing DB User                           | `string` |
 
 [svelte-kit-adapter-node-docs]: https://github.com/sveltejs/kit/blob/master/packages/adapter-node/README.md
+
+## Database TLS
+
+TLS between PlanDev services and Postgres is opt-in. Set the same two variables on every service that connects to Postgres (Merlin, Merlin Worker, Scheduler, Scheduler Worker, Sequencing, Workspaces, Action Server and the [Gateway](https://github.com/NASA-AMMOS/plandev-gateway/blob/develop/docs/ENVIRONMENT.md)), and configure Hasura through its connection URLs as described below.
+
+| `PLANDEV_DB_SSL_MODE` | Encrypted | Server certificate chain verified | Host name verified |
+|-----------------------|-----------|-----------------------------------|--------------------|
+| (unset)               | Unchanged driver default (see below) | Unchanged | Unchanged |
+| `disable`             | No        | No                                | No                 |
+| `require`             | Yes       | No                                | No                 |
+| `verify-ca`           | Yes       | Yes                               | No                 |
+| `verify-full`         | Yes       | Yes                               | Yes                |
+
+- `verify-full` is recommended for production.
+- `verify-ca` and `verify-full` require `PLANDEV_DB_SSL_ROOT_CERT`, the path inside the container to a PEM file containing one or more CA certificates (for example the [AWS RDS global bundle](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/UsingWithRDS.SSL.html)). Mount it read-only.
+- Services refuse to start if the mode is not one of the values above, if a `verify-*` mode is set without a root certificate, if the root certificate file is missing, unreadable or not a valid PEM certificate, or if `PLANDEV_DB_SSL_ROOT_CERT` is set while the mode is unset or `disable`. `prefer` and `allow` are intentionally not supported because they can fall back to an unencrypted connection.
+- In `require` mode the server certificate is not verified, even if `PLANDEV_DB_SSL_ROOT_CERT` is set (the file is still validated at startup). This matches pgjdbc; note that libpq (used by Hasura) instead verifies the chain when a root certificate is given.
+- When both variables are unset, nothing changes: the Java services keep the pgjdbc default (`prefer`: TLS without verification if the server offers it, otherwise plaintext) and the Node services keep the node-postgres default (no TLS unless the standard `PGSSLMODE` variable is set).
+- Empty values (e.g. `PLANDEV_DB_SSL_MODE: ""`) are treated as unset.
+- Restart the services after replacing the CA bundle; the Node services read it once at startup.
+
+### Hasura
+
+Hasura does not read the variables above. It connects with `PLANDEV_DATABASE_URL` and `HASURA_GRAPHQL_METADATA_DATABASE_URL`, which accept the standard libpq `sslmode` and `sslrootcert` query parameters. Append them to both URLs, keeping existing parameters such as `options`:
+
+```
+postgres://user:password@db.example.com:5432/plandev?options=-c%20search_path%3D...&sslmode=verify-full&sslrootcert=/etc/plandev/certs/rds-global-bundle.pem
+```
+
+The certificate path must exist inside the Hasura container, so mount the same CA bundle there. Credentials containing reserved URL characters must be percent-encoded.
+
+### AWS RDS and Aurora
+
+The server side is controlled by the `rds.force_ssl` parameter. When it is `1`, the server rejects unencrypted connections and PlanDev must use `require`, `verify-ca` or `verify-full`. Its default is `1` for RDS for PostgreSQL 15 and later and for Aurora PostgreSQL 17 and later, and `0` for older versions; to change it, use a custom (cluster) parameter group. Download the [RDS CA bundle](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/UsingWithRDS.SSL.html) (`global-bundle.pem`), mount it into every PlanDev container and Hasura, and use `verify-full` with the instance or cluster endpoint as `PLANDEV_DB_HOST`.
+
+### Troubleshooting
+
+| Error | Likely cause |
+|-------|--------------|
+| `The server does not support SSL connections` | The server has TLS disabled but a TLS mode is set. |
+| `unable to verify the first certificate` / `self-signed certificate in certificate chain` / `PKIX path building failed` | `PLANDEV_DB_SSL_ROOT_CERT` does not contain the CA that signed the server certificate. |
+| `Hostname/IP does not match certificate's altnames` / `The hostname ... could not be verified` | `verify-full` with a `PLANDEV_DB_HOST` that is not in the server certificate. Use the name in the certificate, or `verify-ca` if that is not possible. |
+| `PLANDEV_DB_SSL_ROOT_CERT ... could not be read` / `... does not exist or is not a regular file` | The file is not mounted, the path is wrong, or the container user cannot read it. |

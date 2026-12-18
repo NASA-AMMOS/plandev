@@ -2,6 +2,8 @@ export interface Config {
   PLANDEV_DB: string;
   PLANDEV_DB_HOST: string;
   PLANDEV_DB_PORT: string;
+  PLANDEV_DB_SSL_MODE: string | undefined;
+  PLANDEV_DB_SSL_ROOT_CERT: string | undefined;
   ACTION_COOKIE_NAMES: string[];
   ACTION_CORS_ALLOWED_ORIGIN: string;
   ACTION_DB_USER: string;
@@ -26,6 +28,8 @@ export const configuration = (): Config => {
     PLANDEV_DB: env.PLANDEV_DB ?? env.AERIE_DB ?? "plandev",
     PLANDEV_DB_HOST: env.PLANDEV_DB_HOST ?? env.AERIE_DB_HOST ?? "postgres",
     PLANDEV_DB_PORT: env.PLANDEV_DB_PORT ?? env.AERIE_DB_PORT ?? "5432",
+    PLANDEV_DB_SSL_MODE: env.PLANDEV_DB_SSL_MODE,
+    PLANDEV_DB_SSL_ROOT_CERT: env.PLANDEV_DB_SSL_ROOT_CERT,
     ACTION_COOKIE_NAMES: (env.ACTION_COOKIE_NAMES ?? '').split(',').map(s => s.trim()).filter(Boolean),
     ACTION_CORS_ALLOWED_ORIGIN: env.ACTION_CORS_ALLOWED_ORIGIN ?? "",
     ACTION_DB_USER: env.ACTION_DB_USER ?? "",

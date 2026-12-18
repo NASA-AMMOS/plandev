@@ -41,6 +41,7 @@ public final class MerlinWorkerAppDriver {
     hikariConfig.addDataSourceProperty("portNumber", postgresStore.port());
     hikariConfig.addDataSourceProperty("databaseName", postgresStore.database());
     hikariConfig.addDataSourceProperty("applicationName", "Merlin Server");
+    postgresStore.sslDataSourceProperties().forEach(hikariConfig::addDataSourceProperty);
     hikariConfig.setUsername(postgresStore.user());
     hikariConfig.setPassword(postgresStore.password());
     hikariConfig.setMaximumPoolSize(3);
@@ -145,7 +146,9 @@ public final class MerlinWorkerAppDriver {
             getEnv("PLANDEV_DB_HOST", getEnv("AERIE_DB_HOST", "postgres")),
             Integer.parseInt(getEnv("PLANDEV_DB_PORT", getEnv("AERIE_DB_PORT", "5432"))),
             getEnv("MERLIN_DB_USER", ""),
-            getEnv("MERLIN_DB_PASSWORD", "")
+            getEnv("MERLIN_DB_PASSWORD", ""),
+            Optional.ofNullable(System.getenv("PLANDEV_DB_SSL_MODE")),
+            Optional.ofNullable(System.getenv("PLANDEV_DB_SSL_ROOT_CERT"))
         ),
         Integer.parseInt(getEnv("SIMULATION_PROGRESS_POLL_PERIOD_MILLIS", "5000")),
         Instant.parse(getEnv("UNTRUE_PLAN_START", ""))

@@ -2,6 +2,7 @@
 """Build and verify one sequence of an F Prime sequence project.
 
     fprime-project-build <project dir> <sequence> [--out <dir>]
+    fprime-project-build --job    (internal: one Build for the service, D13)
 
   1. `fprime-wasm build -- --bin <sequence>`: only this sequence, so a broken sibling doesn't block it
   2. `fprime-wasm verify` on just that module: loads it on the on-board interpreter (spacewasm) and sizes
@@ -77,11 +78,80 @@ def find_project(snapshot: Path, sequence_path: str) -> tuple[Path, str]:
     raise FileNotFoundError('no Cargo.toml for the selected sequence')
 
 
+# The full object id, SHA-1 or SHA-256.
+COMMIT = re.compile(r'[0-9a-f]{40}|[0-9a-f]{64}')
+# Node sends a workspace path, a sequence path and a hash (D13).
+INPUT_LIMIT = 64 * 1024
+
+
+class JobError(Exception):
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+
+
+def emit(record):
+    """One D13 result line. Only this process writes stdout: tools get their own pipes or stderr."""
+    sys.stdout.write(json.dumps(record) + '\n')
+    sys.stdout.flush()
+
+
+def read_request():
+    data = sys.stdin.buffer.read(INPUT_LIMIT + 1)
+    if len(data) > INPUT_LIMIT:
+        raise JobError('INTERNAL', 'job input too large')
+    try:
+        request = json.loads(data)
+    except ValueError:
+        raise JobError('INTERNAL', 'job input is not JSON') from None
+    if not isinstance(request, dict) or not all(
+            isinstance(request.get(key), str) for key in ('repo', 'sequencePath', 'dictionaryHash')):
+        raise JobError('INTERNAL', 'job input needs repo, sequencePath and dictionaryHash')
+    return request
+
+
+def pin_commit(repo):
+    """Resolve HEAD to one commit, reading the repo only. An explicit --git-dir means no discovery above it.
+    The store is root-owned: Git 2.39 skips the ownership check for an explicit --git-dir, but scope
+    safe.directory to this repo in case a later Git doesn't."""
+    git = subprocess.run(['git', '-c', f'safe.directory={repo}', f'--git-dir={repo}/.git',
+                          'rev-parse', '--verify', '--quiet', 'HEAD^{commit}'],
+                         stdin=subprocess.DEVNULL, capture_output=True, text=True)
+    sys.stderr.write(git.stderr)
+    # --quiet exits 1 with no output when HEAD names no commit, as in a new repo.
+    if git.returncode == 1 and not git.stdout:
+        raise JobError('NO_COMMIT', 'The workspace has no commits yet')
+    if git.returncode != 0:
+        raise JobError('INTERNAL', f'git rev-parse failed (exit {git.returncode})')
+    commit = git.stdout.removesuffix('\n')
+    if not COMMIT.fullmatch(commit):
+        raise JobError('INTERNAL', 'git rev-parse returned no commit id')
+    return commit
+
+
+def job():
+    """One Build (D13): a JSON request on stdin, newline-delimited JSON on stdout, logs on stderr.
+    Runs in the fresh job directory Node made. HOME, TMPDIR and CARGO_TARGET_DIR point inside it."""
+    try:
+        request = read_request()
+        for name in ('home', 'tmp', 'target'):
+            os.mkdir(name, 0o700)
+        commit = pin_commit(request['repo'])
+    except JobError as err:
+        emit({'error': err.code, 'message': str(err)})
+        sys.exit(1)
+    # Before any project code runs: Node keeps this id whatever happens next.
+    emit({'commit': commit})
+    # 2.17–2.22a: extract that commit, find the project, check the dictionary, build and verify.
+
+
 def fail(message):
     sys.exit(f'fprime-project-build: {message}')
 
 
 def main():
+    if sys.argv[1:] == ['--job']:
+        return job()
     parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     parser.add_argument('project')
     parser.add_argument('sequence', help='the name of src/bin/<name>.rs or src/bin/<name>/main.rs')

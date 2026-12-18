@@ -8,7 +8,7 @@ each reviewed in 10–30 minutes. Each commit leaves the build and tests green.
 decisions or findings, and set "Next up". It is the hand-off between work sessions. This file is for the
 alpha branches only; remove it before anything merges to `develop`.
 
-**Next up:** 2.16. 2.15b pending review. D15 (2026-12-16) gives
+**Next up:** 2.17. 2.16 built, pending review. D15 (2026-12-16) gives
 Node `DAC_OVERRIDE` and `FOWNER`: it cleans job scratch itself, with no cleanup helper, and spawns in the job
 directory, so the launcher's `--cwd` (2.10a) is gone.
 D13 puts the build workflow in Python. D14 uses a standard-library Python launcher and
@@ -635,18 +635,35 @@ D13 proposes the worker pipe contract.
   - [x] Ran both steps locally in that container: green. With one assertion broken, the
         worker step exited 1. Still to see on a real CI run once pushed.
 
-- [ ] **2.16. Pin one commit at the start of Build** (15–20 min)
+- [x] **2.16. Pin one commit at the start of Build** (15–20 min)
 
   Python should tell Node exactly which commit it will build. A save that moves `HEAD`
   after that point must leave the reported commit unchanged.
 
-  - [ ] Add an internal `--job` mode to `fprime-project-build` behind tests. Read the D13
+  - [x] Add an internal `--job` mode to `fprime-project-build` behind tests. Read the D13
         inputs and create private directories under the job cwd. Keep the M1 smoke command working.
-  - [ ] Pass Git explicit arguments and scope `-c safe.directory=<repo>` to this repo. Resolve
+  - [x] Pass Git explicit arguments and scope `-c safe.directory=<repo>` to this repo. Resolve
         `HEAD^{commit}` once and immediately flush the full object id to Node before running
         project code. Return `NO_COMMIT` for an empty repo. Defer success output to 2.22a.
-  - [ ] Test a temporary repo with spaces in its path, dirty files and a branch that advances
+  - [x] Test a temporary repo with spaces in its path, dirty files and a branch that advances
         after pinning. Cover a missing repo, malformed Git output and failed Git commands.
+  - Done: `fprime-project-build --job` (exactly that argv; anything else is the M1 CLI, unchanged)
+    reads at most 64 KiB of stdin, requires a JSON object with string `repo`, `sequencePath` and
+    `dictionaryHash`, then makes `home`, `tmp`, `target` (0700) in its cwd. `pin_commit` runs
+    `git -c safe.directory=<repo> --git-dir=<repo>/.git rev-parse --verify --quiet HEAD^{commit}`
+    (stdin closed, stdout captured, stderr forwarded) and accepts only one 40- or 64-hex id. Exit 1
+    with no output → `NO_COMMIT`; any other failure, bad output or bad input → `INTERNAL`, sent as
+    one `{"error","message"}` line, exit 1, nothing pinned. On success it prints `{"commit":…}`,
+    flushes and (until 2.17) exits 0. Messages never include the workspace path; Git's own stderr is log.
+    Finding: in the image's Git 2.39.5 an explicit `--git-dir` skips the ownership check (only discovery,
+    `-C`, reports "dubious ownership" as a non-owner uid), so `safe.directory` is defensive. Kept, per plan.
+  - Tests: `Job` in `test_project_build.py` (5 tests, run as `-I -S` in a fresh cwd with a minimal env):
+    repo with a space, dirty and untracked files, 0700 dirs, a commit after pinning; empty repo; missing
+    repo; a stub `git` on `PATH` failing or printing bad ids (short, two lines, uppercase, exit 1 with
+    output); bad input (empty, non-JSON, array, wrong types, invalid UTF-8, over 64 KiB) creates nothing.
+    13 pass on macOS and in `rust:1.100.0-bookworm` as uid 20001. There, uid 20002 also pinned a
+    root-owned repo at `/ws a` from a 0700 job dir with `env -i`. M1 CLI checked with `--help` and a
+    missing sequence; the full `smoke-test` was not rerun (its code path is unchanged).
 
 - [ ] **2.17. Extract the pinned commit into scratch** (20–30 min)
 

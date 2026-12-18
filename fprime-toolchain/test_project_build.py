@@ -1,11 +1,18 @@
 """Run from fprime-toolchain with python3 -B -m unittest -v test_project_build."""
+import json
+import os
 from pathlib import Path
 import runpy
+import stat
+import subprocess
+import sys
 import tempfile
 import unittest
 
 # Load the extensionless CLI without running main().
-find_project = runpy.run_path(str(Path(__file__).with_name('fprime-project-build')))['find_project']
+SCRIPT = Path(__file__).with_name('fprime-project-build')
+CLI = runpy.run_path(str(SCRIPT))
+find_project, pin_commit = CLI['find_project'], CLI['pin_commit']
 
 
 class FindProject(unittest.TestCase):
@@ -115,3 +122,78 @@ class FindProject(unittest.TestCase):
                 entry.mkdir()
                 with self.assertRaises(ValueError):
                     find_project(self.root, sequence)
+
+
+class Job(unittest.TestCase):
+    """--job up to the pinned commit (2.16), run as Node runs it: -I -S, fresh cwd, nothing on stdin but the request."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.temp = Path(temp.name)
+        self.repo = self.temp / 'work space'
+        self.repo.mkdir()
+        self.git('init', '-q')
+
+    def git(self, *args):
+        return subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false',
+                               *args], cwd=self.repo, check=True, capture_output=True, text=True).stdout.strip()
+
+    def commit(self, name, text):
+        (self.repo / name).write_text(text)
+        self.git('add', name)
+        self.git('commit', '-q', '-m', name)
+        return self.git('rev-parse', 'HEAD')
+
+    def run_job(self, data=None, path=os.environ['PATH']):
+        job = Path(tempfile.mkdtemp(dir=self.temp, prefix='job-'))
+        if data is None:
+            data = json.dumps({'repo': str(self.repo), 'sequencePath': 'src/bin/run.rs', 'dictionaryHash': 'x'})
+        result = subprocess.run([sys.executable, '-I', '-S', str(SCRIPT), '--job'], cwd=job,
+                                input=data if isinstance(data, bytes) else data.encode(), capture_output=True,
+                                env={'PATH': path, 'HOME': str(job / 'home'), 'TMPDIR': str(job / 'tmp')})
+        lines = result.stdout.decode().splitlines()
+        return result.returncode, [json.loads(line) for line in lines], job
+
+    def test_pins_head_once_with_dirty_files(self):
+        first = self.commit('a.rs', 'one')
+        (self.repo / 'a.rs').write_text('dirty')
+        (self.repo / 'new.rs').write_text('untracked')
+        code, records, job = self.run_job()
+        self.assertEqual((code, records), (0, [{'commit': first}]))
+        for name in ('home', 'tmp', 'target'):
+            self.assertEqual(stat.S_IMODE((job / name).stat().st_mode), 0o700)
+
+        # A later save moves HEAD, not an id already pinned.
+        pinned = pin_commit(str(self.repo))
+        self.assertNotEqual(self.commit('a.rs', 'two'), pinned)
+        self.assertEqual(pinned, first)
+
+    def test_empty_repo_has_no_commit(self):
+        code, records, _ = self.run_job()
+        self.assertEqual((code, [r['error'] for r in records]), (1, ['NO_COMMIT']))
+
+    def test_missing_repo_is_internal(self):
+        self.repo = self.temp / 'missing'
+        code, records, _ = self.run_job()
+        self.assertEqual((code, [r['error'] for r in records]), (1, ['INTERNAL']))
+
+    def test_failed_or_malformed_git_pins_nothing(self):
+        self.commit('a.rs', 'one')
+        bin = self.temp / 'bin'
+        bin.mkdir()
+        for script in ('echo broken >&2; exit 2', 'echo 0123; exit 1', 'echo HEAD', 'echo 0123456789abcdef',
+                       f'echo {"a" * 40}; echo {"b" * 40}', f'printf {"A" * 40}'):
+            with self.subTest(script=script):
+                (bin / 'git').write_text('#!/bin/sh\n' + script + '\n')
+                (bin / 'git').chmod(0o755)
+                code, records, _ = self.run_job(path=f'{bin}:{os.environ["PATH"]}')
+                self.assertEqual((code, [r['error'] for r in records]), (1, ['INTERNAL']))
+
+    def test_rejects_bad_input_before_touching_disk(self):
+        self.commit('a.rs', 'one')
+        for data in ('', 'not json', '[]', '{"repo": 1}', b'\xff', json.dumps({'repo': 'x' * 70000})):
+            with self.subTest(data=data[:20]):
+                code, records, job = self.run_job(data)
+                self.assertEqual((code, [r['error'] for r in records]), (1, ['INTERNAL']))
+                self.assertEqual(list(job.iterdir()), [])

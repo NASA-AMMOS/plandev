@@ -8,7 +8,7 @@ each reviewed in 10–30 minutes. Each commit leaves the build and tests green.
 decisions or findings, and set "Next up". It is the hand-off between work sessions. This file is for the
 alpha branches only; remove it before anything merges to `develop`.
 
-**Next up:** 2.15b. 2.15a pending review. D15 (2026-12-16) gives
+**Next up:** 2.16. 2.15b pending review. D15 (2026-12-16) gives
 Node `DAC_OVERRIDE` and `FOWNER`: it cleans job scratch itself, with no cleanup helper, and spawns in the job
 directory, so the launcher's `--cwd` (2.10a) is gone.
 D13 puts the build workflow in Python. D14 uses a standard-library Python launcher and
@@ -624,12 +624,16 @@ D13 proposes the worker pipe contract.
   - [x] Built both layouts locally with the M1 command and a shared MathDeployment crate.
         Native verification passed for two packages' distinct `startup.wasm` files.
 
-- [ ] **2.15b. Run Python worker tests in CI** (10–15 min)
+- [x] **2.15b. Run Python worker tests in CI** (10–15 min)
 
   Catch regressions in the worker on every change without compiling a Rust project.
 
-  - [ ] Extend the 2.8d Python tests with temporary repos and test commands. Use Git and
-        the image's Python minor version. Confirm a failing worker test fails CI.
+  - [x] Renamed the 2.8d job `fprime-python-tests`. It adds a step that runs
+        `test_project_build` in the same `rust:1.100.0-bookworm` container (Python 3.11.2,
+        Git 2.39.5, the image's versions). No Rust compile. 2.16 adds its temporary-repo
+        tests to the same module, so they run here with no CI change.
+  - [x] Ran both steps locally in that container: green. With one assertion broken, the
+        worker step exited 1. Still to see on a real CI run once pushed.
 
 - [ ] **2.16. Pin one commit at the start of Build** (15–20 min)
 

@@ -1,4 +1,5 @@
 """Run from fprime-toolchain with python3 -B -m unittest -v test_project_build."""
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import io
 import json
@@ -199,12 +200,14 @@ class Extract(unittest.TestCase):
 
 
 class Job(unittest.TestCase):
-    """--job through the dictionary check (2.16–2.18), run as Node runs it: -I -S, fresh cwd, request on stdin."""
+    """--job through target seeding, run as Node runs it: -I -S, fresh cwd, request on stdin."""
 
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.temp = Path(temp.name)
+        self.seed = self.temp / 'seed'
+        self.seed.mkdir()
         self.repo = self.temp / 'work space'
         self.repo.mkdir()
         self.git('init', '-q')
@@ -226,7 +229,9 @@ class Job(unittest.TestCase):
                                'dictionaryHash': hashlib.sha256(dictionary).hexdigest()})
         result = subprocess.run([sys.executable, '-I', '-S', str(SCRIPT), '--job'], cwd=job,
                                 input=data if isinstance(data, bytes) else data.encode(), capture_output=True,
-                                env={'PATH': path, 'HOME': str(job / 'home'), 'TMPDIR': str(job / 'tmp')})
+                                env={'PATH': path, 'HOME': str(job / 'home'), 'TMPDIR': str(job / 'tmp'),
+                                     'CARGO_TARGET_DIR': str(job.resolve() / 'target'),
+                                     'FPRIME_TARGET_SEED': str(self.seed)})
         lines = result.stdout.decode().splitlines()
         return result.returncode, [json.loads(line) for line in lines], job
 
@@ -307,10 +312,11 @@ class Job(unittest.TestCase):
             stub.chmod(0o755)
 
         def expect_mismatch(commit, parcel):
-            code, records, _ = self.run_job(dictionary=parcel, path=f'{self.temp}:{os.environ["PATH"]}')
+            code, records, job = self.run_job(dictionary=parcel, path=f'{self.temp}:{os.environ["PATH"]}')
             pin, error = records
             self.assertEqual((code, pin, error['error']), (1, {'commit': commit}, 'DICTIONARY_MISMATCH'))
             self.assertIn('Sync Dictionary', error['message'])
+            self.assertFalse((job / 'target').exists())
             self.assertFalse(marker.exists())
 
         expect_mismatch(pinned, b'{"later":true}')
@@ -318,6 +324,62 @@ class Job(unittest.TestCase):
         self.git('rm', 'dictionary/commands.json')
         self.git('commit', '-q', '-m', 'remove shared dictionary')
         expect_mismatch(self.git('rev-parse', 'HEAD'), b'{}')
+
+    def test_concurrent_jobs_get_independent_writable_targets(self):
+        pinned = self.commit_workspace()
+        release = self.seed / 'release'
+        release.mkdir()
+        for name, mode in (('build-script', 0o555), ('.fingerprint', 0o444)):
+            path = release / name
+            path.write_bytes(b'original')
+            path.chmod(mode)
+            os.utime(path, (1234567890, 1234567890))
+        release.chmod(0o555)
+        self.addCleanup(release.chmod, 0o700)
+
+        with ThreadPoolExecutor(2) as pool:
+            jobs = [pool.submit(self.run_job) for _ in range(2)]
+        targets = []
+        for future in jobs:
+            code, records, job = future.result()
+            self.assertEqual((code, records), (0, [{'commit': pinned}]))
+            copy = job / 'target/release'
+            targets.append(copy)
+            self.assertEqual(self.tree(copy), self.tree(release))
+            for name, mode in (('.', 0o700), ('build-script', 0o700), ('.fingerprint', 0o600)):
+                path = copy / name
+                self.assertEqual(stat.S_IMODE(path.stat().st_mode), mode)
+                self.assertEqual(path.stat().st_mtime_ns, (release / name).stat().st_mtime_ns)
+                self.assertFalse(path.samefile(release / name))
+
+        (targets[0] / '.fingerprint').write_bytes(b'changed')
+        (targets[0] / 'build-script').unlink()
+        for other in (targets[1], release):
+            self.assertEqual((other / '.fingerprint').read_bytes(), b'original')
+            self.assertTrue((other / 'build-script').exists())
+
+    def test_copy_or_chmod_failure_stops_the_job_after_pinning(self):
+        pinned = self.commit_workspace()
+        self.seed.rmdir()
+        code, records, _ = self.run_job()
+        pin, error = records
+        self.assertEqual((code, pin, error['error']), (1, {'commit': pinned}, 'INTERNAL'))
+
+        self.seed.mkdir()
+        chmod = self.temp / 'chmod'
+        chmod.write_text('#!/bin/sh\nexit 1\n')
+        chmod.chmod(0o755)
+        code, records, _ = self.run_job(path=f'{self.temp}:{os.environ["PATH"]}')
+        pin, error = records
+        self.assertEqual((code, pin, error['error']), (1, {'commit': pinned}, 'INTERNAL'))
+
+    def test_never_reuses_an_existing_target(self):
+        target = self.temp / 'target'
+        target.mkdir()
+        (target / 'existing').touch()
+        with self.assertRaises(JobError):
+            CLI['seed_target'](self.seed, target)
+        self.assertTrue((target / 'existing').exists())
 
     def test_missing_sequence_after_pinning(self):
         pinned = self.commit_workspace()

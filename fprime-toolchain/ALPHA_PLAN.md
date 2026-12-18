@@ -8,7 +8,7 @@ each reviewed in 10–30 minutes. Each commit leaves the build and tests green.
 decisions or findings, and set "Next up". It is the hand-off between work sessions. This file is for the
 alpha branches only; remove it before anything merges to `develop`.
 
-**Next up:** 2.19b. 2.19a built, pending review. D15 (2026-12-16) gives
+**Next up:** 2.20. 2.19b built, pending review. D15 (2026-12-16) gives
 Node `DAC_OVERRIDE` and `FOWNER`: it cleans job scratch itself, with no cleanup helper, and spawns in the job
 directory, so the launcher's `--cwd` (2.10a) is gone.
 D13 puts the build workflow in Python. D14 uses a standard-library Python launcher and
@@ -718,7 +718,7 @@ D13 proposes the worker pipe contract.
         23 worker tests pass on Python 3.11. A separate MathDeployment check advanced
         HEAD after the pin. Only the next job saw the changed dictionary.
 
-- [ ] **2.19a. Precompile external dependencies in the image** (`Dockerfile`, 20–30 min)
+- [x] **2.19a. Precompile external dependencies in the image** (`Dockerfile`, 20–30 min)
 
   Compile common dependencies once so jobs can reuse them without relying on files
   from a previous build.
@@ -728,7 +728,7 @@ D13 proposes the worker pipe contract.
         crates and build only the library. `cargo clean -p dependency_seed` removes the
         temporary package, leaving external dependencies and fingerprints in `/opt/fprime/target-seed`.
   - [x] Add smoke checks for read-only access as the job uid, host, macro and wasm artifacts,
-        and no fixture or sequence outputs. Run `./fprime-toolchain/smoke-test` in Docker on review.
+        and no fixture or sequence outputs. All 10 Compose smoke tests passed on review.
         Locally a private copy reused 29 dependencies and produced byte-identical verified
         MathDeployment wasm. Cargo rebuilt `fprime_core` because the project-local linker's
         absolute path changed. Keep each project's linker and measure reuse again in 2.23.
@@ -738,11 +738,14 @@ D13 proposes the worker pipe contract.
   Two builds of the same project should be able to update their own Cargo targets
   concurrently without a shared writable cache or a per-project lock.
 
-  - [ ] In Python, copy `/opt/fprime/target-seed` into a fresh `CARGO_TARGET_DIR` in scratch.
-        Preserve timestamps and restore owner write permission on copied files and directories.
-        Never hard-link to the cache. Remove partial copies on error.
-  - [ ] Seed two targets concurrently. Change one and verify the other and the image stay
-        unchanged. Discard targets on completion or abort. Test real concurrent builds in 2.23.
+  - [x] After the dictionary check, `--job` copies `/opt/fprime/target-seed` into a new
+        `target/` in scratch. `shutil.copytree` preserves mtimes and `chmod -R` restores owner
+        write access. Node's lease cleanup removes the whole job directory on completion,
+        failure or abort, including partial copies.
+  - [x] Test independent concurrent copies, copy and chmod failures and an existing target.
+        In a local check, two concurrent MathDeployment builds from worker copies each reused
+        29 dependencies and matched the verified cold wasm byte for byte. Repeat in the image
+        through the full worker in 2.23.
 
 ### Init, Build and diagnostics
 
@@ -784,7 +787,7 @@ D13 proposes the worker pipe contract.
 
   - [ ] Connect 2.15a–2.19b in `fprime-project-build --job`. Call the M1 Step 7 logic as a
         function from the selected package directory. Pass `--locked` to `cargo metadata`
-        and the selected bin build. Remove the stale mutex note and keep tool output off stdout.
+        and the selected bin build. Keep tool output off stdout.
   - [ ] Read a bounded regular file from this job's target. Reject missing files and links.
         Never accept a caller's output path or reuse an old artifact. Run native `fprime-wasm verify`
         on a fresh staged copy using that package's `sequencer.toml`. Test a nondefault limit

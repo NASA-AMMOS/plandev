@@ -13,7 +13,7 @@ On any failure <out>/<sequence>.wasm is left as it was: what is there always pas
 it is older than the source. The exit status says which happened; cargo's and verify's output pass through.
 
 Don't run two at once with the same CARGO_TARGET_DIR: both builds write target/.../<sequence>.wasm, so one can
-publish the other's module. The caller serializes them (the service: a mutex per user and project).
+publish the other's module. The service gives each job a private target.
 """
 import argparse
 import hashlib
@@ -202,12 +202,23 @@ def check_dictionary(snapshot: Path, expected_hash: str):
                        'The committed dictionary differs from the parcel. Run Sync Dictionary and rebuild.')
 
 
+def seed_target(seed: Path, target: Path):
+    """Copy the trusted image seed with Cargo's mtimes, then make just the private copy writable."""
+    try:
+        shutil.copytree(seed, target)
+        # chmod X flag keeps directories traversable and existing executables runnable.
+        subprocess.run(['chmod', '-R', 'u+rwX,go-rwx', target], check=True, stdout=sys.stderr)
+    except (OSError, subprocess.CalledProcessError):
+        # Node removes the whole lease on failure, including any partially copied read-only directories.
+        raise JobError('INTERNAL', 'Cannot prepare the private Cargo target') from None
+
+
 def job():
     """One Build (D13): a JSON request on stdin, newline-delimited JSON on stdout, logs on stderr.
     Runs in the fresh job directory Node made. HOME, TMPDIR and CARGO_TARGET_DIR point inside it."""
     try:
         request = read_request()
-        for name in ('home', 'tmp', 'target'):
+        for name in ('home', 'tmp'):
             os.mkdir(name, 0o700)
         commit = pin_commit(request['repo'])
     except JobError as err:
@@ -223,10 +234,16 @@ def job():
         except (ValueError, FileNotFoundError) as err:
             raise JobError('SEQUENCE_NOT_FOUND', str(err)) from None
         check_dictionary(snapshot, request['dictionaryHash'])
+        # Node sets CARGO_TARGET_DIR to the job's target and never forwards a seed override.
+        target = Path.cwd() / 'target'
+        if os.environ.get('CARGO_TARGET_DIR') != str(target):
+            raise JobError('INTERNAL', 'Expected CARGO_TARGET_DIR in the job directory')
+        seed = Path(os.environ.get('FPRIME_TARGET_SEED', '/opt/fprime/target-seed'))
+        seed_target(seed, target)
     except JobError as err:
         emit({'error': err.code, 'message': str(err)})
         sys.exit(1)
-    # 2.19b–2.22a: seed the target, build and verify the project find_project chose.
+    # 2.22a: build and verify the project find_project chose.
 
 
 def fail(message):

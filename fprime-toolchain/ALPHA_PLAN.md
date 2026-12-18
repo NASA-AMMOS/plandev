@@ -90,7 +90,8 @@ sequence, and build a verified `.wasm`. There is no service, workspace sync or e
 
 Done when a user can initialize a project, build one saved sequence and sync a changed parcel
 dictionary in SeqDev. The Build Action reports the source commit and writes only verified bytes.
-No editor or LSP work here (Milestone 3).
+Init defaults to a Cargo workspace with a shared dictionary crate (D16). Build still
+selects a sequence by its workspace-relative path. Editor and LSP work stays in M3.
 
 Each numbered item is one proposed commit, including its checks. Stop after each for pair review.
 Times estimate review, not implementation or CI. Keep new code behind tests until its dependencies
@@ -654,19 +655,22 @@ D13 proposes the worker pipe contract.
   - [ ] Cap expanded bytes and entry count. Use the job deadline, drain errors concurrently
         and check both Git and extraction. Discard partial trees on failure. Never fall back
         to the working tree.
-  - [ ] Locate a nested project with 2.15a. Test live changes, traversal, links, both limits,
-        a truncated archive and a failing archiver.
+  - [ ] Extract the whole workspace. Locate a nested package with 2.15a and confirm its
+        shared crate and root config come from the same commit. Test live changes,
+        traversal, links, both limits, a truncated archive and a failing archiver.
 
 - [ ] **2.18. Check the snapshot dictionary against the parcel** (10–15 min)
 
-  Stop before compilation if the selected project was saved with a different command
-  dictionary. Tell the user which commit failed and how to fix it.
+  Every package uses the same parcel dictionary. Stop before compilation on a mismatch
+  and tell the user which commit failed and how to fix it.
 
-  - [ ] In Python, compare SHA-256 of the exact `dictionary/commands.json` bytes in the
-        snapshot with the Action's `dictionaryHash`. If missing or different, return
-        `DICTIONARY_MISMATCH` with the pinned id and a message naming Sync Dictionary.
+  - [ ] Resolve `dictionary/commands.json` from the snapshot root, even for nested packages.
+        Compare the SHA-256 of its exact bytes with the Action's `dictionaryHash`. On a
+        missing file or mismatch, return `DICTIONARY_MISMATCH` with the pinned id and a
+        message naming Sync Dictionary.
   - [ ] Test whitespace changes, a changed parcel, a missing dictionary and a later live edit.
-        Use a stand-in for Cargo to prove it never runs on mismatch.
+        A matching package-local copy must never mask a root mismatch. Use a stand-in
+        for Cargo to prove it never runs on failure.
 
 - [ ] **2.19a. Precompile external dependencies in the image** (`Dockerfile`, 20–30 min)
 
@@ -677,8 +681,8 @@ D13 proposes the worker pipe contract.
         and patches. Match the generated manifest, lockfile, Cargo config, features and release
         target. Include host build dependencies, proc macros and wasm dependencies.
   - [ ] Store outputs and Cargo fingerprints in a read-only image directory. Check that a job
-        can't modify it and that it contains no reusable project code, generated mission
-        dictionary or sequence wasm.
+        can't modify it. Keep all local crates, including dictionary bindings, helpers and
+        sequence wasm, out of the image cache.
 
 - [ ] **2.19b. Give each build a private copy of the dependencies** (20–25 min)
 
@@ -692,17 +696,17 @@ D13 proposes the worker pipe contract.
 
 ### Init, Build and diagnostics
 
-- [ ] **2.20. Generate an Init project in scratch** (20–25 min)
+- [ ] **2.20. Generate the default Cargo workspace in scratch** (20–30 min)
 
-  Given a dictionary and project names, Init should return all the text files needed
-  to build the project. The Action will choose where to save them.
+  Init should produce a shared dictionary crate and one sequence package. Adding a
+  sequence to that package should take just a new `src/bin/<name>.rs` file.
 
-  - [ ] Node validates names and profile before launching `fprime-project-init` in job mode
-        as the leased uid. Pass explicit crate and sequence names and the optional profile.
-        Send the original JSON on stdin.
-  - [ ] Stage `commands.json` outside the generated tree. Check `fprime-wasm init` uses
-        the input basename for `dictionary/<file>` regardless of crate name. Expect
-        `dictionary/commands.json` (2.18).
+  - [ ] Validate names and profile in Node. Reject a starter package named `mission`.
+        Launch `fprime-project-init` in job mode as the leased uid with explicit names,
+        optional profile and the original JSON on stdin. Keep the M1 command working.
+  - [ ] Stage `commands.json` outside the output tree. Adapt `fprime-wasm init` output to
+        D16 and generate the root `Cargo.lock` offline. Check that `dictionary/commands.json`
+        keeps its name and exact bytes regardless of crate name.
   - [ ] Validate paths in the job. Allow `.cargo` and `.vscode`. Reject absolute names,
         traversal, links and reserved paths. Return bounded UTF-8 files with relative paths
         over a pipe. Include `Cargo.lock`, `.cargo/wasm-link` and profiles. Exclude scratch,
@@ -719,8 +723,9 @@ D13 proposes the worker pipe contract.
   - [ ] Open `LeasePool` in `main.ts` with `/scratch` and the configured uid range and size
         (2.9). Connect 2.5–2.6 to 2.20, including generated path validation. Generate in
         scratch without reading a workspace.
-  - [ ] Send a real MathDeployment request to the image, recreate the project in a test
-        directory and check it offline. A failure must return no partial file list.
+  - [ ] Send a real MathDeployment request to the image. Write the returned files to an
+        empty directory and run `cargo check --workspace --offline --locked` there.
+        Check the starter's import and profile. A failure must return no partial file list.
 
 - [ ] **2.22a. Build and verify the selected sequence in Python** (20–25 min)
 
@@ -728,11 +733,12 @@ D13 proposes the worker pipe contract.
   A broken sibling sequence shouldn't prevent the selected one from building.
 
   - [ ] Connect 2.15a–2.19b in `fprime-project-build --job`. Call the M1 Step 7 logic as a
-        function on the snapshot. Pass `--locked` to both `cargo metadata` and the selected
-        bin build. Remove the stale mutex note and keep tool output off stdout.
+        function from the selected package directory. Pass `--locked` to `cargo metadata`
+        and the selected bin build. Remove the stale mutex note and keep tool output off stdout.
   - [ ] Read a bounded regular file from this job's target. Reject missing files and links.
         Never accept a caller's output path or reuse an old artifact. Run native `fprime-wasm verify`
-        on a fresh staged copy and return the same bytes over D13 only on success.
+        on a fresh staged copy using that package's `sequencer.toml`. Test a nondefault limit
+        that rejects the module. Return the same bytes over D13 only on success.
   - [ ] Distinguish `BUILD_FAILED` from `VERIFY_FAILED`. Test a broken sibling, compile error,
         stale lock, missing or oversized module and forced verification failure.
 
@@ -753,8 +759,11 @@ D13 proposes the worker pipe contract.
   Run the Node runner directly against a disposable read-only Git repo. This should
   exercise the entire worker without an Action server or database.
 
-  - [ ] Substitute the real Python worker for 2.12b's fixture. Check for one Build launch,
-        one pinned SHA, verified bytes, an unchanged mount and clean teardown.
+  - [ ] Substitute the real Python worker for 2.12b's fixture. For each request, check for one
+        Build launch, one pinned SHA, verified bytes, an unchanged mount and clean teardown.
+  - [ ] Run separate builds of `startup.rs` in two packages that call different commands
+        and share a helper. Check each result against its own M1 build and verify the
+        modules differ.
   - [ ] Change only the expected dictionary hash. Expect the same SHA, a failure before
         Cargo runs and no artifact.
 
@@ -766,8 +775,9 @@ D13 proposes the worker pipe contract.
   - [ ] Build the same project concurrently with separate leases and targets. Then build
         pinned snapshots A, B and A again, each with a fresh target.
   - [ ] Compare each seeded build with an independent cold build. Require identical bytes
-        or the expected failure. Cover equal commit timestamps, a command edit, a dictionary-only
-        edit and rejection of a profile-only change.
+        or the expected failure. Cover equal commit timestamps and isolated edits to a
+        command, the dictionary and a shared helper. Tighten one package's restriction
+        profile and confirm only that package's affected sequence fails.
   - [ ] Use verbose Cargo output to identify reused dependencies and confirm local code
         recompiles. Measure copy time, total elapsed time and disk overhead separately on MathDeployment.
 
@@ -788,8 +798,9 @@ D13 proposes the worker pipe contract.
   Warnings alone must never fail a build.
 
   - [ ] In Node, read `compiler-message` records incrementally from bounded stderr.
-        Map severity, message, optional code and primary span to 2.5. Use the selected
-        sequence path to translate project-relative paths into workspace-relative paths.
+        Map severity, message, optional code and primary span to 2.5. Preserve workspace-relative
+        paths. Resolve package-relative spans against the emitting package. Check errors in
+        both the selected sequence and a shared helper point to the right workspace files.
   - [ ] Keep a useful bounded log for spanless errors, malformed output and native
         verification. Strip scratch paths. Test 2.24's fixtures, nested projects,
         oversized records and messages without a primary span.
@@ -1002,23 +1013,25 @@ test each new entry point in its own commit. Use the Actions API version from 2.
 
 - [ ] **2.35. Ship the F Prime Init Action** (20–30 min)
 
-  A user should be able to create a project in a missing or empty folder without risking
-  existing work. If an upload fails partway through, tell them exactly which files landed.
+  Initialize an empty SeqDev workspace at its root. If an upload fails partway through,
+  tell the user exactly which files landed.
 
-  - [ ] Add an uploadable entry point for a project folder, crate, starter and optional profile.
-        Refuse nonempty folders. Propagate listing errors except confirmed absence.
+  - [ ] Accept a starter package name, sequence name and optional profile. Check the root
+        through the workspace API. Stop on listing errors or existing user content.
   - [ ] Send the original dictionary to `/init`. Validate every returned path before the
         first write. Use `writeFile` with overwrite false. Never delete or overwrite user
         files to recover.
-  - [ ] Test a nonempty folder, a conflicting write and a mid-upload failure.
+  - [ ] Test a nonempty workspace, a conflicting write and a mid-upload failure. Document
+        how to add a second package and refresh the shared lockfile separately (D16, 2.38).
 
 - [ ] **2.36a. Ship the F Prime Build Action** (20–30 min)
 
   Build one saved sequence and publish its verified wasm. Report `SUCCESS` with the source
   SHA, output path and wasm SHA-256 only after the workspace accepts the PUT.
 
-  - [ ] Derive `<project>/out/<name>.wasm` from the sequence path. Before calling `/build`,
-        capture the ETag or confirmed absence once (2.32a). Stop on lookup failure.
+  - [ ] Map `<package>/src/bin/<name>.rs` to `<package>/out/<name>.wasm` so duplicate names
+        publish separately. Before calling `/build`, capture the ETag or confirmed absence
+        once (2.32a). Stop on lookup failure.
   - [ ] Send 2.34a's location, the workspace-relative sequence path and parcel hash.
         Validate the response. Never write after a compile, verification or decode failure.
   - [ ] Publish with the original precondition held by the Action (2.32b, D5). Test both
@@ -1043,36 +1056,37 @@ test each new entry point in its own commit. Use the Actions API version from 2.
 
 - [ ] **2.37. Ship the F Prime Sync Dictionary Action** (15–25 min)
 
-  Update an initialized project's dictionary directly through the workspace API.
-  No toolchain call is needed, and an identical dictionary should cause no write.
+  Sync all packages with one workspace API write. An identical dictionary should
+  cause no write. No toolchain call or package selection is needed.
 
-  - [ ] Given the project folder, read the current parcel and `dictionary/commands.json`
-        with the file's ETag. Report no change if identical. Otherwise replace only that
-        file using `ifMatch` (2.32a–b). Return the old and new hashes.
+  - [ ] Read the current parcel and the workspace root's `dictionary/commands.json` with
+        the file's ETag. Report no change if identical. Otherwise replace only that file
+        using `ifMatch` (2.32a–b). Return the old and new hashes.
   - [ ] Test changed and unchanged content, a missing project or dictionary and a denied
         write. A parcel with a renamed source file must still use the path in `build.rs`.
 
-- [ ] **2.38. Provide two example sequences** (10–20 min)
+- [ ] **2.38. Provide two example sequence packages** (15–25 min)
 
-  Give reviewers two working MathDeployment sequences with different command effects
-  and a reversible edit that breaks just one.
+  Show how to add a second package without rerunning Init. Give `flight` and
+  `commissioning` each a `startup.rs` with a distinct effect and a shared helper.
 
-  - [ ] Use M1's fixture, avoid the F14 boolean limitation and document the edit.
-        Keep both examples valid by default.
-  - [ ] Build and verify both in the pinned image. Check the artifacts differ and the
-        selected sequence still builds with a broken sibling.
+  - [ ] Use M1's MathDeployment fixture and avoid the F14 boolean limitation. Add the
+        second member, refresh the root lockfile offline and check both with `--locked`.
+  - [ ] Build and verify both in the pinned image. Check the artifacts differ. Document
+        a reversible edit that breaks just one and confirm the other still builds.
 
 - [ ] **2.39. Run and document the end-to-end walkthrough** (20–30 min)
 
-  A reviewer should be able to start with an empty folder, build both examples and
+  A reviewer should be able to start with an empty workspace, build both packages and
   recover from a compile error or dictionary change without losing the last good wasm.
 
   - [ ] Document F Prime parser setup, parcel creation, building and uploading all three
-        bundles and workspace selection. Run Init and Build. Compare both downloaded wasm
-        hashes with the reported values.
+        bundles and workspace selection. Run Init once, add the second package (2.38) and
+        build each. Verify separate output paths and compare both downloaded wasm hashes
+        with the reported values.
   - [ ] Break one sequence. Check diagnostics and the intact artifact, then restore the source.
-        Switch the parcel to a compatible changed dictionary. Confirm mismatch with no write,
-        run Sync and rebuild.
+        Switch the parcel to a compatible changed dictionary. Confirm both builds fail
+        without writing. Run Sync once, then rebuild both packages.
   - [ ] Check workspace history for the expected generated files and artifacts attributed
         to the caller. Record tested versions, source SHAs, run results and known limitations here.
   - [ ] Review all three M2 PRs. Land the library before runtime and example dependency updates.
@@ -1092,15 +1106,17 @@ test each new entry point in its own commit. Use the Actions API version from 2.
 - [ ] Service: design browser authentication, workspace access checks and id resolution for LSP
       before exposing WebSockets. Never trust a browser-supplied disk location. Keep the internal
       Init and Build routes private when adding the browser-facing endpoint.
-- [ ] Service: LSP WebSocket endpoint (auth, one rust-analyzer per user and project, settings from the
-      project's `.vscode`). The bridge is rust-analyzer's client, so it sends the settings: always
-      `check.extraArgs = ["--keep-going", "--locked"]` and `cargo.extraArgs = ["--locked"]` (F7, D4), which the project's `.vscode` doesn't have. Check whether
-      rust-analyzer's own `rust-analyzer.toml` could carry it instead.
+- [ ] Service: implement the authenticated LSP WebSocket endpoint. Test one rust-analyzer
+      per user and SeqDev workspace with the D16 layout. Switch between same-named sequences
+      in different packages. Check command completion, macro expansion, navigation to helpers
+      and diagnostics after a shared edit or dictionary sync.
+- [ ] The bridge sends the root `.vscode` settings plus `check.extraArgs = ["--keep-going", "--locked"]`
+      and `cargo.extraArgs = ["--locked"]` (F7, D4). Check whether `rust-analyzer.toml` can carry them.
 - [ ] Service: lease a separate D1 uid/gid and private target for each rust-analyzer session.
       Benchmark a separate image cache for host checks before enabling it. Never borrow a
       build's writable target. Test session restart, lease cleanup and concurrent Build.
 - [ ] Service: rust-analyzer lifecycle over the mount: `files.watcher = "server"` (inotify), access
-      recheck, end sessions when the project or workspace disappears or moves
+      recheck, reload member changes and end sessions when the workspace disappears or moves
 - [ ] languages: LSP client (`@codemirror/lsp-client`): completion, diagnostics, document sync, readiness
       status
 - [ ] ui: pass `sequenceFile`; recreate and dispose extensions when the file switches; readiness
@@ -1124,7 +1140,7 @@ test each new entry point in its own commit. Use the Actions API version from 2.
 | D1 | Integrity-first subprocess isolation. Node supervises jobs with six capabilities (four, plus two from D15). Each job or LSP session gets a distinct temporary uid/gid. | Agreed for alpha on 2026-12-14. Runtime checks pending. |
 | D2 | The toolchain reads the workspace store through a read-only mount of the `workspace_file_store` volume; it never writes to it. Writes (init files, build artifacts) go through Actions and the workspace API. Supersedes "API only, never a mounted volume" (2026-12-14). | Accepted. Access-control trade-offs accepted. |
 | D3 | `cargo check` diagnostics run on save, as in VS Code. Unsaved text is never written to disk in the toolchain. | Chosen |
-| D4 | Each build uses a fresh snapshot of one commit and a fresh target seeded from read-only precompiled external dependencies in the image. Discard the writable copy after the build. One rust-analyzer per user per project reads live files with a separate session target. Keep `Cargo.lock` current and use `--locked`. | Option 1 selected for alpha. Validate Cargo reuse and cost in 2.23. UID allocation follows D1. |
+| D4 | Each build uses a fresh snapshot of one commit and a fresh target seeded from read-only precompiled external dependencies in the image. Discard the writable copy after the build. Test one rust-analyzer per user per SeqDev workspace with a private session target (D16, M3). Keep `Cargo.lock` current and use `--locked`. | Option 1 selected for alpha. Validate Cargo reuse and cost in 2.23. UID allocation follows D1. |
 | D5 | Conditional binary publication through `plandev-actions`. Match the original artifact ETag or create only. Conflicts fail the Action. | Agreed for alpha on 2026-12-14. No publication counter required. |
 | D6 | action-server treats a returned `status: 'FAILED'` as a failed run | Approved |
 | D7 | Milestone 1 is the 7 local steps above | Adopted |
@@ -1136,6 +1152,7 @@ test each new entry point in its own commit. Use the Actions API version from 2.
 | D13 | Node supervises one sandboxed `fprime-project-build` worker per Build. Python owns Git through verification. | Agreed 2026-12-16. Pipe details proposed below. |
 | D15 | Give the Node supervisor `DAC_OVERRIDE` and `FOWNER` so it cleans up job scratch directly and spawns in the job directory. No cleanup helper, no launcher `--cwd`. Trade-off: no defense against bugs in trusted supervisor code touching job files; workspace and image stay read-only, jobs keep zero capabilities and distinct uids. | Decided 2026-12-16 (2.11b) |
 | D14 | Use a Python launcher. Retain Docker's default seccomp and defer an additional per-job filter for deployments accepting the access described below. | Accepted 2026-12-16: jobs may keep IP sockets and local reachability (2.8a). Host access closed with an isolated gateway. |
+| D16 | Init defaults to a Cargo workspace at the SeqDev workspace root. Sequence packages share one dictionary crate and can share helpers. Keep Cargo bin discovery per package and select by `sequencePath`. | Agreed for alpha. See [the layout](#shared-dictionary-and-sequence-packages-d16) and F19. |
 
 ## Findings
 
@@ -1226,8 +1243,40 @@ test each new entry point in its own commit. Use the Actions API version from 2.
   - `git -c safe.directory=… archive HEAD` works on the read-only repo and leaves out uncommitted changes.
     Rebuilding from a fresh snapshot path took under 1 s (MathDeployment; re-measure with a large
     dictionary).
+- **F19. Shared dictionary trial (D16).** With the patched 0.1.10 crates and MathDeployment,
+  two packages built distinct `startup.wasm` files in separate locked, offline Cargo builds.
+  Both called one shared helper. Host `cargo check --workspace` passed. Removing the root
+  `FPRIME_DICTIONARY` setting broke macro expansion. Native verification, restriction
+  profiles and rust-analyzer still need testing with this layout.
 
 ## Design (for the Milestone 2 review)
+
+### Shared dictionary and sequence packages (D16)
+
+A mission can group sequences by subsystem or phase. For example, `flight` and
+`commissioning` can both have a `startup.rs`. Build keeps the 2.15a nearest-manifest
+rule. The generated layout is a default. Avoid depending on package directory names or
+requiring a root `[workspace]` table to select a sequence.
+
+- **Cargo workspace.** Keep one root `Cargo.lock`, release profile, `.cargo/` and `.vscode/`.
+  In the root `Cargo.toml`, set `resolver = "3"` and `members = ["dictionary", "sequences/*"]`
+  under `[workspace]`. Declare `mission = { path = "dictionary" }` in `[workspace.dependencies]`.
+- **Shared crate.** In `dictionary/`, the `mission` crate owns `commands.json`. Its `build.rs`
+  calls `fprime_build::generate("commands.json")`. Keep the generated `src/lib.rs` exports
+  and add `pub use fprime_core;`. Helpers can live here (`pub mod helpers;`) or in a
+  separate library dependency.
+- **Macro input.** The crate's build script sets the dictionary path only for its own
+  compilation. In the root `.cargo/config.toml` under `[env]`, set
+  `FPRIME_DICTIONARY = { value = "dictionary/commands.json", relative = true, force = true }`
+  so the sequence macros read the same file from the snapshot or live LSP tree.
+- **Starter.** Use `crateName` for `sequences/<crateName>/`. Its manifest declares
+  `mission.workspace = true` under `[dependencies]` and the 0.1.10 `wasm` feature.
+  Import `use mission::*;` in `src/bin/<sequenceName>.rs`. Keep restriction profiles
+  and `sequencer.toml` in the package where 0.1.10 looks for them.
+- **Adding packages.** A new member can make the root lockfile stale even with the same
+  dependencies. Test the stale-lock failure, then refresh the lockfile offline in a
+  writable copy with the pinned image. Review and upload it with the new package files.
+  Keep Build and LSP locked. A future Action could automate the refresh.
 
 ### Subprocess isolation (D1)
 
@@ -1260,7 +1309,7 @@ D5 protects publication of the output file across concurrent builds.
    environment and pipes, in the job directory. The isolated Python launcher verifies
    identity and inherited protections, applies limits and execs the worker in place. No additional launcher calls between build stages.
 4. **Python worker.** `fprime-project-build` pins the commit, reports its id, extracts that
-   archive, finds the project and checks its dictionary. It seeds a private target, builds
+   archive, finds the package and checks the shared dictionary. It seeds a private target, builds
    the selected sequence offline and verifies it. The worker streams logs and returns the
    bounded verified module. See D13 below.
 5. **Cleanup on every exit.** On completion, error, timeout, abort or disconnect, stop remaining
@@ -1389,7 +1438,7 @@ in job-writable scratch. The 2.5 Action payloads stay unchanged.
   copied can be read partly written.
 - **Build: from a snapshot of HEAD, not the live tree.**
   - Inside `fprime-project-build`, resolve `HEAD` once, report the id to Node and stream
-    `git archive <sha>` into fresh scratch. Discover the project and check its dictionary there.
+    `git archive <sha>` into fresh scratch. Locate the package and check the shared dictionary there.
     Compile and verify in the same job. Node returns the recorded sha and owns cleanup (D13).
   - **Option 1 for alpha.** Compile external dependencies once when building the image. Copy
     them into each fresh target with timestamps intact. Build project code, generated dictionary
@@ -1398,31 +1447,30 @@ in job-writable scratch. The 2.5 Action payloads stay unchanged.
     Those figures exclude copying the dependencies (previous estimate 99 MB). Measure the new
     approach before relying on that speedup.
   - Git needs `-c safe.directory=<repo>` (the store is root-owned) and reads the repo without writing.
-  - The build is refused if the project dictionary's sha256 differs from the parcel's. The response carries
+  - The build is refused if the shared dictionary's SHA-256 differs from the parcel's. The response carries
     the wasm, log, diagnostics and commit id; the Action writes the result.
   - D1 assigns distinct uids to concurrent builds and LSP sessions. Private targets avoid
     collisions in scratch. D5 guards the shared workspace output when the Action publishes.
-- **Init.** In a scratch directory; the service returns the files, the Action refuses a non-empty folder
-  and writes them. The service never writes to the workspace.
-- **Sync Dictionary.** Done in the Action alone.
+- **Init.** The service generates the Cargo workspace in scratch. The Action writes the files
+  to an empty workspace through the workspace API.
+- **Sync Dictionary.** The Action updates only the shared `dictionary/commands.json`.
 - **LSP.**
-  - One rust-analyzer per user per project reads the mount directly with a private session
-    target. Reuse it across checks in the same session, then delete it when the session ends.
+  - Test sharing one rust-analyzer across packages for each user and SeqDev workspace.
+    It reads the mount directly. Reuse its private target until the session ends, then delete it.
   - Unsaved text reaches it through `didOpen`/`didChange` only (D3). Saves arrive as file changes on the
     mount: `files.watcher = "server"` has rust-analyzer watch with inotify, which sees the workspace
     server's renames on a shared local volume. Verify on Docker Desktop and on Linux.
   - A check that runs during a multi-file mutation can see a mixed tree; the next change re-checks. As in
     VS Code with files changing on disk.
   - Access is re-checked with the user's token on reconnect and periodically; a 401 or 403 ends the
-    session. A deleted or moved project or workspace ends it too.
+    session. A deleted or moved workspace ends it too.
 - **Preventing writes to the mount, and what a stray one does.** The mount is `:ro`, so a write fails with
   `EROFS` instead of landing in a workspace; nothing is corrupted, the command fails (F18). Each known way
   to try is closed up front:
   - `target/`: `CARGO_TARGET_DIR` is always set, in the spawn environment allowlist. It overrides any
     `target-dir` a project's `.cargo/config.toml` sets.
-  - `Cargo.lock`: every cargo run passes `--locked` (build, and rust-analyzer's `check.extraArgs` and
-    `cargo.extraArgs`), so a missing or stale lock is a clear "lock file needs to be updated" error instead
-    of an attempted write. A stale lock is fixed in the workspace (regenerate through an Action).
+  - `Cargo.lock`: Build and rust-analyzer's `check.extraArgs` and `cargo.extraArgs` use `--locked`.
+    Report a missing or stale lockfile and explain how to refresh it (D16).
   - `out/`: the Python worker uses a fresh output directory in scratch.
   - Init writes only in scratch.
   - A startup probe writes to the mount and requires `EROFS`, so a deployment that mounts it read-write
@@ -1450,7 +1498,7 @@ On either conflict, keep the current artifact untouched and report `FAILED` (D6)
 the ETag and retry, force an overwrite or silently report success. For example, the run could report
 
 > Build and verification succeeded, but publication failed because the output changed during
-> the build. This run did not publish `out/startup.wasm`. Review the current file and rebuild.
+> the build. This run did not publish `sequences/flight/out/startup.wasm`. Review the current file and rebuild.
 
 The ETag hashes the file bytes. Rewriting identical bytes or restoring the original bytes
 leaves a matching token. The alpha accepts this and does not require a unique winner, a

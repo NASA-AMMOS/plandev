@@ -8,12 +8,13 @@ each reviewed in 10–30 minutes. Each commit leaves the build and tests green.
 decisions or findings, and set "Next up". It is the hand-off between work sessions. This file is for the
 alpha branches only; remove it before anything merges to `develop`.
 
-**Next up:** 2.12b. 2.12a pending review. D15 (2026-12-16) gives
+**Next up:** Run `./fprime-toolchain/smoke-test` on the full Compose image and record
+the 2.12b measurements before 2.13. D15 (2026-12-16) gives
 Node `DAC_OVERRIDE` and `FOWNER`: it cleans job scratch itself, with no cleanup helper, and spawns in the job
 directory, so the launcher's `--cwd` (2.10a) is gone.
 D13 puts the build workflow in Python. D14 uses a standard-library Python launcher and
 Docker's default seccomp profile for the alpha. The launcher language and the network policy
-are independent decisions. The Compose smoke test in 2.12b is still required.
+are independent decisions.
 
 ## Repositories and branches
 
@@ -560,16 +561,20 @@ D13 proposes the worker pipe contract.
 
 - [ ] **2.12b. Smoke-test the runner before the Build worker exists** (15–20 min)
 
-  Prove the service can compile a sequence under the real Compose policy using a small
-  Python fixture. This check should work before Git integration or the HTTP Build route.
+  With the root `.env` configured, run `./fprime-toolchain/smoke-test`. It builds the service
+  image and runs a disposable Compose container with its own leases and scratch. The tests
+  and MathDeployment dictionary mount read-only. This exercises the runner before Git or HTTP integration.
 
-  - [ ] Run Node → launcher → fixture. Create private directories including `TMPDIR`.
-        Run M1 MathDeployment Init and Build offline with read-only `/tmp` and no `/dev/shm`,
-        then introduce a compile error and check the reported failure.
-  - [ ] Repeat with concurrent jobs. Check privilege refusal, the 2.8a assumptions in both
-        worker and child, private scratch, read-only mounts, limits, cancellation and cleanup.
-  - [ ] Record peak memory, process count, elapsed time and scratch use. Repeat with the
-        real worker in 2.23 and both endpoints in 2.27.
+  - [x] Use `runJob` → launcher → Python fixture to initialize, build and verify offline. Run once
+        alone, then alongside a job that adds a compile error after a successful build.
+        Check the diagnostic, unchanged last good `.wasm` and empty scratch after cleanup.
+  - [x] Check root refusal, private temp and target directories, limits, read-only mounts and
+        no shared memory mount. Reuse the worker and child privilege, isolation, cancellation
+        and uid reuse tests in the same container.
+  - [ ] Record elapsed time and sampled peaks for memory, process count and scratch from both
+        runs on the full image. Repeat with the real worker in 2.23 and both endpoints in 2.27.
+  - Checked cold builds natively and the runner in a Docker VM with precompiled dependencies.
+    The VM's timings and memory use aren't representative of a cold Compose run.
 
 - [x] **2.12c. Retire the Rust reference launcher** (10–15 min; done early, in 2.8d, 2026-12-16)
   - [x] After comparing both launchers, remove only the 2.7 crate and its obsolete CI

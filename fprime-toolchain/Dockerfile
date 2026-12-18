@@ -4,6 +4,7 @@
 #   docker build -t plandev-fprime-toolchain fprime-toolchain
 #
 # The default target is `service`, the toolchain plus its internal HTTP service (service/), run as uid 1000.
+# The HTTP service requires a read-only volume at /ws. Standalone commands below need no volume.
 # `--target toolchain` builds the toolchain alone, as root.
 #
 #   health check:

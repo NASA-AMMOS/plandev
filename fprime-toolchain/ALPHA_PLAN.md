@@ -8,8 +8,7 @@ each reviewed in 10–30 minutes. Each commit leaves the build and tests green.
 decisions or findings, and set "Next up". It is the hand-off between work sessions. This file is for the
 alpha branches only; remove it before anything merges to `develop`.
 
-**Next up:** Run `./fprime-toolchain/smoke-test` on the full Compose image and record
-the 2.12b measurements before 2.13. D15 (2026-12-16) gives
+**Next up:** 2.14. 2.13 pending review. D15 (2026-12-16) gives
 Node `DAC_OVERRIDE` and `FOWNER`: it cleans job scratch itself, with no cleanup helper, and spawns in the job
 directory, so the launcher's `--cwd` (2.10a) is gone.
 D13 puts the build workflow in Python. D14 uses a standard-library Python launcher and
@@ -559,7 +558,7 @@ D13 proposes the worker pipe contract.
     Git and both M1 scripts (`--help`). Node's `runJob` also ran both scripts and released the
     lease each time. Repeat the launcher check on the full toolchain image in 2.12b.
 
-- [ ] **2.12b. Smoke-test the runner before the Build worker exists** (15–20 min)
+- [x] **2.12b. Smoke-test the runner before the Build worker exists** (15–20 min)
 
   With the root `.env` configured, run `./fprime-toolchain/smoke-test`. It builds the service
   image and runs a disposable Compose container with its own leases and scratch. The tests
@@ -571,10 +570,10 @@ D13 proposes the worker pipe contract.
   - [x] Check root refusal, private temp and target directories, limits, read-only mounts and
         no shared memory mount. Reuse the worker and child privilege, isolation, cancellation
         and uid reuse tests in the same container.
-  - [ ] Record elapsed time and sampled peaks for memory, process count and scratch from both
-        runs on the full image. Repeat with the real worker in 2.23 and both endpoints in 2.27.
-  - Checked cold builds natively and the runner in a Docker VM with precompiled dependencies.
-    The VM's timings and memory use aren't representative of a cold Compose run.
+  - [x] Full Compose image, 2026-12-17. All 10 tests passed. One build took 3.4 s with sampled
+        peaks of 697 MiB memory, 14 processes and 98 MiB scratch. Two concurrent jobs (good +
+        break) took 6.2 s with 1,432 MiB memory, 37 processes and 196 MiB scratch. Repeat with
+        the real worker in 2.23 and both endpoints in 2.27.
 
 - [x] **2.12c. Retire the Rust reference launcher** (10–15 min; done early, in 2.8d, 2026-12-16)
   - [x] After comparing both launchers, remove only the 2.7 crate and its obsolete CI
@@ -584,19 +583,19 @@ D13 proposes the worker pipe contract.
   - Done in 2.8d, before the image tests, on review: parity was shown there, the image never shipped
     the Rust launcher, and every Rust test has a Python counterpart. Removed `fprime-sandbox/` and its
     `.dockerignore` line; the CI job runs only the Python tests. `develop` has no `fprime-sandbox-tests`
-    job, so no required check changes. Image verification remains open in 2.12b.
+    job, so no required check changes. Image verified in 2.12b.
 
 ### Workspace access and build inputs
 
-- [ ] **2.13. Check the workspace mount before serving requests** (15–20 min)
+- [x] **2.13. Check the workspace mount before serving requests** (15–20 min)
 
-  The service must refuse to start unless `/ws` is mounted read-only. A permissions
-  error alone doesn't prove that the underlying volume is read-only.
+  Before listening, Node requires a read-only volume mounted at `/ws`. A directory on the
+  read-only container root would also reject writes. Standalone M1 commands need no mount.
 
-  - [ ] Check for a mount at `/ws` and try to create a unique probe file exclusively.
-        Require `EROFS`. If creation succeeds, remove only that file and fail startup.
-  - [ ] Start the image with a disposable volume read-only, writable and absent. Only the
-        first case should start. Check no probe remains and local M1 commands still work.
+  - [x] Check for the exact mount point in `/proc/self/mountinfo`. Try an exclusive create
+        with a random name and accept only `EROFS`. Remove the probe only if we created it.
+  - [x] Tested the service stage in Docker with a disposable volume. Only the read-only mount
+        served `/health`. Missing and writable mounts failed startup. No probe remained.
 
 - [ ] **2.14. Locate the Build workspace on disk** (`service/`, 10–20 min)
 

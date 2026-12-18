@@ -1,6 +1,8 @@
 import { createApp, parsePort } from "./server.ts";
+import { requireReadOnlyWorkspaceMount } from "./workspace.ts";
 
 const port = parsePort(process.env.PORT, 27191);
+await requireReadOnlyWorkspaceMount();
 
 const server = createApp().listen(port, () => console.log(`fprime-toolchain service listening on ${port}`));
 

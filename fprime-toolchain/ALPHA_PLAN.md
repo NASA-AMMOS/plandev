@@ -8,7 +8,7 @@ each reviewed in 10–30 minutes. Each commit leaves the build and tests green.
 decisions or findings, and set "Next up". It is the hand-off between work sessions. This file is for the
 alpha branches only; remove it before anything merges to `develop`.
 
-**Next up:** 2.14. 2.13 pending review. D15 (2026-12-16) gives
+**Next up:** 2.15a. 2.14 pending review. D15 (2026-12-16) gives
 Node `DAC_OVERRIDE` and `FOWNER`: it cleans job scratch itself, with no cleanup helper, and spawns in the job
 directory, so the launcher's `--cwd` (2.10a) is gone.
 D13 puts the build workflow in Python. D14 uses a standard-library Python launcher and
@@ -597,16 +597,17 @@ D13 proposes the worker pipe contract.
   - [x] Tested the service stage in Docker with a disposable volume. Only the read-only mount
         served `/health`. Missing and writable mounts failed startup. No probe remained.
 
-- [ ] **2.14. Locate the Build workspace on disk** (`service/`, 10–20 min)
+- [x] **2.14. Locate the Build workspace on disk** (`service/`, 10–20 min)
 
   Node turns the Action's workspace location into a directory Python can use. Project
   discovery waits until Python has a snapshot of the requested workspace.
 
-  - [ ] Reuse 2.5's single-name check. Require an existing directory directly under `/ws`
-        and reject symlinks. Pass its resolved path to Python. Init needs no location.
-  - [ ] Test a valid directory, a missing one, a file, traversal and a symlink. Reject bad
-        locations before Git runs. Node must never run Git, search the live tree for the
-        project or call another service to resolve it.
+  - [x] `buildJobInput` reuses `parseBuildRequest` and checks one directory directly under
+        `/ws` with `lstat`. Missing entries, files and symlinks give `WORKSPACE_NOT_FOUND`
+        (404). Traversal fails validation before lookup. Init needs no workspace.
+  - [x] Checked the D13 JSON through the Python echo fixture on a read-only mount. Pass it
+        to `runJob` as `input` when wiring Build (2.22c, 2.26). Python handles Git and project
+        discovery. Node makes no workspace service call.
 
 - [ ] **2.15a. Find the selected sequence's project in Python** (15–20 min)
 

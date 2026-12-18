@@ -5,6 +5,7 @@ import { describe, it } from "node:test";
 import request from "supertest";
 import { Busy } from "../src/lease.ts";
 import { createApp, type JsonHandler, parsePort } from "../src/server.ts";
+import { WorkspaceNotFound } from "../src/workspace.ts";
 
 describe("app", () => {
   const app = createApp();
@@ -45,6 +46,12 @@ describe("JSON routes", () => {
     assert.deepEqual(res.body, { echo: { a: [1, "x"] } });
   });
 
+  it("answers 404 for a missing workspace without exposing the path", async () => {
+    const missing = createApp({ build: async () => { throw new WorkspaceNotFound("/ws/private"); } });
+    const res = await request(missing).post("/build").send({});
+    assert.equal(res.status, 404);
+    assert.deepEqual(res.body, { error: "WORKSPACE_NOT_FOUND", message: "workspace not found" });
+  });
 
   it("answers 503 BUSY when no job identity is free", async () => {
     const busy = createApp({ build: async () => { throw new Busy("no job identity is free; retry later"); } });

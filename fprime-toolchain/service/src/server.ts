@@ -1,6 +1,7 @@
 import express from "express";
 import { Busy } from "./lease.ts";
 import { errorBody, type ErrorBody, InvalidRequest } from "./payloads.ts";
+import { WorkspaceNotFound } from "./workspace.ts";
 
 /**
  * A JSON route's work. `signal` aborts when the deadline passes or the client disconnects; the handler
@@ -92,6 +93,7 @@ function deadline(ms: number): express.RequestHandler {
  */
 function toErrorResponse(err: unknown): [number, ErrorBody] {
   if (err instanceof InvalidRequest) return [400, errorBody("INVALID_REQUEST", err.message)];
+  if (err instanceof WorkspaceNotFound) return [404, errorBody("WORKSPACE_NOT_FOUND", "workspace not found")];
   if (err instanceof Busy) return [503, errorBody("BUSY", err.message)];
   const e = err as { type?: unknown; status?: unknown };
   // body-parser's 4xx errors. On an oversized body it reads the rest off and discards it first.

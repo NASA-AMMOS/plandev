@@ -13,6 +13,9 @@ import gov.nasa.ammos.plandev.workspace.server.types.RevisionNamingConvention;
 import gov.nasa.ammos.plandev.workspace.server.versioning.WorkspaceGitService;
 import io.javalin.Javalin;
 import io.javalin.config.SizeUnit;
+import org.eclipse.jetty.http.UriCompliance;
+import org.eclipse.jetty.server.HttpConfiguration;
+import org.eclipse.jetty.server.HttpConnectionFactory;
 import org.eclipse.jetty.server.LowResourceMonitor;
 import org.eclipse.jetty.server.ServerConnector;
 import org.eclipse.jetty.server.handler.StatisticsHandler;
@@ -66,9 +69,17 @@ public final class WorkspaceAppDriver {
       // Register Server Bindings
       config.registerPlugin(workspaceBindings);
 
+      // Clients may send a nested file path as a single encoded segment (e.g. "dir%2Ffile.txt").
+      // Jetty 12 rejects encoded '/' by default; allow it so those requests reach the handlers.
+      final var uriCompliance = UriCompliance.DEFAULT.with(
+          "PLANDEV_WORKSPACE",
+          UriCompliance.Violation.AMBIGUOUS_PATH_SEPARATOR);
+
       // Update Jetty Server
       config.jetty.modifyServer(server -> {
-        final var connector = new ServerConnector(server);
+        final var httpConfig = new HttpConfiguration();
+        httpConfig.setUriCompliance(uriCompliance);
+        final var connector = new ServerConnector(server, new HttpConnectionFactory(httpConfig));
         // Set idle timeout to be equal to the idle timeout of Hasura (for consistency with other services)
         connector.setIdleTimeout(180000);
         connector.setPort(configuration.httpPort());

@@ -62,6 +62,7 @@ export const ERROR_CODES = [
   "WORKSPACE_NOT_FOUND",
   "SEQUENCE_NOT_FOUND",
   "NO_COMMIT",
+  "SNAPSHOT_REJECTED", // the pinned commit has a link or special file, or passes the size or entry limit
   "DICTIONARY_MISMATCH", // missing or stale: run Sync Dictionary
   "INIT_FAILED",
   "BUILD_FAILED", // compile errors, see diagnostics

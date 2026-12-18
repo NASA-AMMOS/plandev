@@ -8,7 +8,7 @@ each reviewed in 10–30 minutes. Each commit leaves the build and tests green.
 decisions or findings, and set "Next up". It is the hand-off between work sessions. This file is for the
 alpha branches only; remove it before anything merges to `develop`.
 
-**Next up:** 2.17. 2.16 built, pending review. D15 (2026-12-16) gives
+**Next up:** 2.18. 2.17 built, pending review. D15 (2026-12-16) gives
 Node `DAC_OVERRIDE` and `FOWNER`: it cleans job scratch itself, with no cleanup helper, and spawns in the job
 directory, so the launcher's `--cwd` (2.10a) is gone.
 D13 puts the build workflow in Python. D14 uses a standard-library Python launcher and
@@ -670,15 +670,39 @@ D13 proposes the worker pipe contract.
   Build from a private copy of the pinned tree. Dirty edits, later saves and deletions
   in the live workspace must have no effect on that copy.
 
-  - [ ] Stream `git archive <sha>` through Python's standard archive library into a fresh
+  - [x] Stream `git archive <sha>` through Python's standard archive library into a fresh
         source root. Accept only regular files and directories underneath it. Reject unsafe
         paths, links and special entries. Restore execute permission only for `.cargo/wasm-link`.
-  - [ ] Cap expanded bytes and entry count. Use the job deadline, drain errors concurrently
+  - [x] Cap expanded bytes and entry count. Use the job deadline, drain errors concurrently
         and check both Git and extraction. Discard partial trees on failure. Never fall back
         to the working tree.
-  - [ ] Extract the whole workspace. Locate a nested package with 2.15a and confirm its
+  - [x] Extract the whole workspace. Locate a nested package with 2.15a and confirm its
         shared crate and root config come from the same commit. Test live changes,
         traversal, links, both limits, a truncated archive and a failing archiver.
+  - Done: after the pin, `extract_commit` makes `source/` (0700) in the job cwd and pipes
+    `git -c safe.directory=<repo> --git-dir=<repo>/.git archive --format=tar <sha>` into `extract`
+    (`tarfile` stream mode, `r|`). Git's stderr is inherited (Node drains it), so only stdout is read.
+    `extract` takes regular files and directories only; a name that starts with `/` or has an empty, `.`
+    or `..` segment, any link, device or FIFO, more than `SOURCE_ENTRIES` (20,000, directories count) or
+    more than `SOURCE_BYTES` (256 MiB, summed from headers before writing) → `SNAPSHOT_REJECTED`, a new
+    code in `ERROR_CODES`. Files are exclusive creates (a duplicate fails), mode 0600, except a
+    `.cargo/wasm-link` at any depth (each package has its own), 0700; directories 0700. Archive modes
+    and times are ignored (fresh mtimes are newer than any 2.19 cache). Git exiting non-zero, a malformed
+    or truncated tar, or a write error → `INTERNAL`. On any failure Git is killed and `source/` removed.
+    The deadline needs nothing here: Node stops the process group, Git included, and removes scratch.
+    `find_project` then runs on the snapshot; a `ValueError` or `FileNotFoundError` →
+    `SEQUENCE_NOT_FOUND` (Node's traversal check deferred to 2.15a lands here). Every post-pin error
+    follows the `{"commit"}` record. Success still exits 0 with only that record until 2.22a.
+    Limitation: `tarfile` treats a stream cut exactly at a header boundary as the end, so that case relies
+    on Git's exit status (a real `git archive` is cut only by failing). `export-ignore`/`export-subst` in a
+    committed `.gitattributes` would alter the snapshot; the workspace API reserves that name.
+  - Tests: `Extract` (5, crafted archives: paths, links and special entries, modes, both limits, a
+    truncated member, duplicates) and 3 more in `Job`: a nested package with a shared crate, root config
+    and dictionary, extracted from the pinned commit after a later commit, a deletion and dirty edits;
+    missing, unowned and traversing sequence paths; a stub `git archive` that fails, truncates, sends
+    junk, unsafe entries or duplicates, each leaving no `source/`. 21 pass on macOS and in
+    `rust:1.100.0-bookworm` as uid 20001. There, uid 20002 extracted a root-owned repo at `/ws a`
+    with `env -i`.
 
 - [ ] **2.18. Check the snapshot dictionary against the parcel** (10–15 min)
 

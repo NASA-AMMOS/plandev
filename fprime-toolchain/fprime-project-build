@@ -24,6 +24,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import tarfile
 import tempfile
 
 
@@ -82,6 +83,9 @@ def find_project(snapshot: Path, sequence_path: str) -> tuple[Path, str]:
 COMMIT = re.compile(r'[0-9a-f]{40}|[0-9a-f]{64}')
 # Node sends a workspace path, a sequence path and a hash (D13).
 INPUT_LIMIT = 64 * 1024
+# A snapshot is the whole workspace, extracted into tmpfs that counts against the container's memory.
+SOURCE_BYTES = 256 * 1024 * 1024
+SOURCE_ENTRIES = 20_000
 
 
 class JobError(Exception):
@@ -129,6 +133,59 @@ def pin_commit(repo):
     return commit
 
 
+def extract(archive, source):
+    """Write a tar stream into the empty directory `source`: regular files and directories only, nothing
+    outside it, within SOURCE_BYTES and SOURCE_ENTRIES. Links are refused, so no entry can redirect a later
+    write, and exclusive creates refuse duplicates. Modes are ours, not the archive's: only a package's
+    .cargo/wasm-link (Cargo's linker wrapper) is executable, since workspace writes don't keep the bit."""
+    entries = size = 0
+    with tarfile.open(fileobj=archive, mode='r|') as tar:
+        for member in tar:
+            entries += 1
+            size += member.size
+            if entries > SOURCE_ENTRIES:
+                raise JobError('SNAPSHOT_REJECTED', f'The commit has more than {SOURCE_ENTRIES} files and folders')
+            if size > SOURCE_BYTES:
+                raise JobError('SNAPSHOT_REJECTED', f'The commit is larger than {SOURCE_BYTES >> 20} MiB')
+            parts = member.name.split('/')
+            if member.name.startswith('/') or any(part in ('', '.', '..') for part in parts):
+                raise JobError('SNAPSHOT_REJECTED', 'The commit has an unsafe path')
+            path = os.path.join(source, *parts)
+            if member.isdir():
+                os.makedirs(path, 0o700, exist_ok=True)
+            elif member.isreg():
+                os.makedirs(os.path.dirname(path), 0o700, exist_ok=True)
+                mode = 0o700 if parts[-2:] == ['.cargo', 'wasm-link'] else 0o600
+                with open(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode), 'wb') as out:
+                    shutil.copyfileobj(tar.extractfile(member), out)
+            else:
+                raise JobError('SNAPSHOT_REJECTED', 'The commit has a link or special file')
+
+
+def extract_commit(repo, commit, source):
+    """Extract `commit` from the repo, never the live tree, into `source`; on any failure remove what was
+    written. Git's stderr goes straight to ours, which Node drains, so only stdout needs reading here. The
+    job deadline is Node's: it stops the whole process group, Git included, and removes the scratch."""
+    os.mkdir(source, 0o700)
+    git = subprocess.Popen(['git', '-c', f'safe.directory={repo}', f'--git-dir={repo}/.git',
+                            'archive', '--format=tar', commit], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
+    try:
+        with git.stdout:
+            extract(git.stdout, source)
+            git.stdout.read()  # the record padding after the end-of-archive blocks
+        if git.wait() != 0:
+            raise JobError('INTERNAL', f'git archive failed (exit {git.returncode})')
+    except BaseException as err:
+        git.kill()
+        git.wait()
+        shutil.rmtree(source, ignore_errors=True)
+        if isinstance(err, (tarfile.TarError, EOFError)):
+            raise JobError('INTERNAL', 'git archive output is not a complete tar') from None
+        if isinstance(err, OSError):  # a full scratch, or an entry that collides with an earlier one
+            raise JobError('INTERNAL', f'cannot write the snapshot ({err.strerror})') from None
+        raise
+
+
 def job():
     """One Build (D13): a JSON request on stdin, newline-delimited JSON on stdout, logs on stderr.
     Runs in the fresh job directory Node made. HOME, TMPDIR and CARGO_TARGET_DIR point inside it."""
@@ -142,7 +199,16 @@ def job():
         sys.exit(1)
     # Before any project code runs: Node keeps this id whatever happens next.
     emit({'commit': commit})
-    # 2.17–2.22a: extract that commit, find the project, check the dictionary, build and verify.
+    try:
+        extract_commit(request['repo'], commit, 'source')
+        try:
+            find_project(Path('source').absolute(), request['sequencePath'])
+        except (ValueError, FileNotFoundError) as err:
+            raise JobError('SEQUENCE_NOT_FOUND', str(err)) from None
+    except JobError as err:
+        emit({'error': err.code, 'message': str(err)})
+        sys.exit(1)
+    # 2.18–2.22a: check the dictionary, build and verify the project find_project chose.
 
 
 def fail(message):

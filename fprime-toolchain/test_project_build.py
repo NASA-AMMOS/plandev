@@ -1,18 +1,39 @@
 """Run from fprime-toolchain with python3 -B -m unittest -v test_project_build."""
+import io
 import json
 import os
 from pathlib import Path
 import runpy
+import shutil
 import stat
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
+from unittest import mock
 
 # Load the extensionless CLI without running main().
 SCRIPT = Path(__file__).with_name('fprime-project-build')
 CLI = runpy.run_path(str(SCRIPT))
 find_project, pin_commit = CLI['find_project'], CLI['pin_commit']
+extract, extract_commit, JobError = CLI['extract'], CLI['extract_commit'], CLI['JobError']
+
+
+def tar(*members):
+    """A tar stream of (TarInfo, data) pairs."""
+    data = io.BytesIO()
+    with tarfile.open(fileobj=data, mode='w', format=tarfile.PAX_FORMAT) as archive:
+        for info, content in members:
+            info.size = len(content)
+            archive.addfile(info, io.BytesIO(content))
+    return data.getvalue()
+
+
+def entry(name, kind=tarfile.REGTYPE, content=b'', linkname=''):
+    info = tarfile.TarInfo(name)
+    info.type, info.linkname, info.mode = kind, linkname, 0o755
+    return info, content
 
 
 class FindProject(unittest.TestCase):
@@ -124,8 +145,60 @@ class FindProject(unittest.TestCase):
                     find_project(self.root, sequence)
 
 
+class Extract(unittest.TestCase):
+    """extract on crafted archives (2.17). extract_commit and real Git are covered under Job."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.temp = Path(temp.name)
+
+    def extract(self, data):
+        source = Path(tempfile.mkdtemp(dir=self.temp))
+        extract(io.BytesIO(data), str(source))
+        return source
+
+    def assertRejected(self, data, code='SNAPSHOT_REJECTED'):
+        with self.assertRaises(JobError) as caught:
+            self.extract(data)
+        self.assertEqual(caught.exception.code, code)
+
+    def test_rejects_unsafe_paths_links_and_special_entries(self):
+        for name in ('../x', '/x', 'a/../../x', './x', 'a//x', 'a/.'):
+            with self.subTest(name=name):
+                self.assertRejected(tar(entry(name, content=b'x')))
+        for kind, link in ((tarfile.SYMTYPE, '/etc'), (tarfile.SYMTYPE, 'a'), (tarfile.LNKTYPE, 'a'),
+                           (tarfile.FIFOTYPE, ''), (tarfile.CHRTYPE, ''), (tarfile.BLKTYPE, '')):
+            with self.subTest(kind=kind, link=link):
+                self.assertRejected(tar(entry('a', content=b'x'), entry('l', kind, linkname=link)))
+        self.assertFalse((self.temp / 'x').exists())
+
+    def test_modes_ignore_the_archive_except_wasm_link(self):
+        source = self.extract(tar(entry('p', tarfile.DIRTYPE), entry('p/.cargo', tarfile.DIRTYPE), entry('p/.cargo/wasm-link', content=b'#!'),
+                                  entry('p/run.sh', content=b'#!'), entry('wasm-link', content=b'')))
+        modes = {path.relative_to(source).as_posix(): stat.S_IMODE(path.stat().st_mode)
+                 for path in source.rglob('*')}
+        self.assertEqual(modes, {'p': 0o700, 'p/.cargo': 0o700, 'p/.cargo/wasm-link': 0o700,
+                                 'p/run.sh': 0o600, 'wasm-link': 0o600})
+
+    def test_limits_count_entries_and_bytes(self):
+        with mock.patch.dict(extract.__globals__, SOURCE_ENTRIES=2, SOURCE_BYTES=10):
+            self.extract(tar(entry('d', tarfile.DIRTYPE), entry('d/a', content=b'x' * 10)))
+            self.assertRejected(tar(entry('d', tarfile.DIRTYPE), entry('d/a'), entry('d/b')))
+            self.assertRejected(tar(entry('a', content=b'x' * 6), entry('b', content=b'x' * 5)))
+
+    def test_truncated_archive(self):
+        data = tar(entry('a', content=b'x' * 4096))
+        with self.assertRaises(tarfile.ReadError):
+            self.extract(data[:2048])
+
+    def test_duplicates_do_not_overwrite(self):
+        with self.assertRaises(FileExistsError):
+            self.extract(tar(entry('a', content=b'one'), entry('a', content=b'two')))
+
+
 class Job(unittest.TestCase):
-    """--job up to the pinned commit (2.16), run as Node runs it: -I -S, fresh cwd, nothing on stdin but the request."""
+    """--job through extraction (2.16, 2.17), run as Node runs it: -I -S, fresh cwd, nothing on stdin but the request."""
 
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -145,29 +218,97 @@ class Job(unittest.TestCase):
         self.git('commit', '-q', '-m', name)
         return self.git('rev-parse', 'HEAD')
 
-    def run_job(self, data=None, path=os.environ['PATH']):
+    def run_job(self, data=None, path=os.environ['PATH'], sequence='flight/src/bin/run.rs'):
         job = Path(tempfile.mkdtemp(dir=self.temp, prefix='job-'))
         if data is None:
-            data = json.dumps({'repo': str(self.repo), 'sequencePath': 'src/bin/run.rs', 'dictionaryHash': 'x'})
+            data = json.dumps({'repo': str(self.repo), 'sequencePath': sequence, 'dictionaryHash': 'x'})
         result = subprocess.run([sys.executable, '-I', '-S', str(SCRIPT), '--job'], cwd=job,
                                 input=data if isinstance(data, bytes) else data.encode(), capture_output=True,
                                 env={'PATH': path, 'HOME': str(job / 'home'), 'TMPDIR': str(job / 'tmp')})
         lines = result.stdout.decode().splitlines()
         return result.returncode, [json.loads(line) for line in lines], job
 
+    # A root workspace with a shared crate and dictionary, and a nested package with its own Cargo config.
+    WORKSPACE = {'Cargo.toml': '[workspace]', 'dictionary/commands.json': '{}', 'mission/Cargo.toml': 'm',
+                 'mission/src/lib.rs': 'one', 'flight/Cargo.toml': 'f', 'flight/.cargo/config.toml': 'c',
+                 'flight/.cargo/wasm-link': '#!/bin/sh', 'flight/src/bin/run.rs': 'r'}
+
+    def commit_workspace(self):
+        for name, text in self.WORKSPACE.items():
+            (self.repo / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.repo / name).write_text(text)
+        self.git('add', '.')
+        self.git('commit', '-q', '-m', 'workspace')
+        return self.git('rev-parse', 'HEAD')
+
+    def tree(self, root):
+        return {path.relative_to(root).as_posix(): path.read_text() for path in root.rglob('*') if path.is_file()}
+
+    def stub_git(self, archive, status=0):
+        """A git on PATH that prints `archive` for `git archive` and runs the real one otherwise."""
+        bin = self.temp / 'bin'
+        bin.mkdir(exist_ok=True)
+        (self.temp / 'archive.tar').write_bytes(archive)
+        (bin / 'git').write_text(f'#!/bin/sh\ncase "$*" in *" archive "*) cat "{self.temp}/archive.tar"; '
+                                 f'exit {status};; esac\nexec "{shutil.which("git")}" "$@"\n')
+        (bin / 'git').chmod(0o755)
+        return f'{bin}:{os.environ["PATH"]}'
+
     def test_pins_head_once_with_dirty_files(self):
-        first = self.commit('a.rs', 'one')
-        (self.repo / 'a.rs').write_text('dirty')
+        first = self.commit_workspace()
+        (self.repo / 'mission/src/lib.rs').write_text('dirty')
         (self.repo / 'new.rs').write_text('untracked')
         code, records, job = self.run_job()
         self.assertEqual((code, records), (0, [{'commit': first}]))
-        for name in ('home', 'tmp', 'target'):
+        for name in ('home', 'tmp', 'target', 'source'):
             self.assertEqual(stat.S_IMODE((job / name).stat().st_mode), 0o700)
+        self.assertEqual(self.tree(job / 'source'), self.WORKSPACE)
 
         # A later save moves HEAD, not an id already pinned.
         pinned = pin_commit(str(self.repo))
         self.assertNotEqual(self.commit('a.rs', 'two'), pinned)
         self.assertEqual(pinned, first)
+
+    def test_snapshot_ignores_live_changes_after_pinning(self):
+        pinned = self.commit_workspace()
+        self.assertEqual(pin_commit(str(self.repo)), pinned)
+        # Saves after the pin: the shared crate changes, root config is deleted, a new file appears.
+        (self.repo / 'mission/src/lib.rs').write_text('two')
+        (self.repo / 'Cargo.toml').unlink()
+        (self.repo / 'flight/src/bin/new.rs').write_text('n')
+        self.git('add', '-A')
+        self.git('commit', '-q', '-m', 'later')
+        (self.repo / 'flight/.cargo/config.toml').write_text('dirty')
+
+        source = self.temp / 'source'
+        extract_commit(str(self.repo), pinned, str(source))
+        self.assertEqual(self.tree(source), self.WORKSPACE)
+        self.assertEqual(find_project(source, 'flight/src/bin/run.rs'), (source / 'flight', 'run'))
+        self.assertEqual(stat.S_IMODE((source / 'flight/.cargo/wasm-link').stat().st_mode), 0o700)
+        self.assertEqual(stat.S_IMODE((source / 'flight/.cargo/config.toml').stat().st_mode), 0o600)
+
+    def test_missing_sequence_after_pinning(self):
+        pinned = self.commit_workspace()
+        for sequence in ('flight/src/bin/gone.rs', 'mission/src/bin/run.rs', '../flight/src/bin/run.rs'):
+            with self.subTest(sequence=sequence):
+                code, records, _ = self.run_job(sequence=sequence)
+                self.assertEqual((code, records[0], [r.get('error') for r in records]),
+                                 (1, {'commit': pinned}, [None, 'SEQUENCE_NOT_FOUND']))
+
+    def test_bad_archives_leave_no_source(self):
+        pinned = self.commit_workspace()
+        good = tar(entry('a', content=b'x' * 4096))
+        for archive, status, error in ((good, 1, 'INTERNAL'), (good[:2048], 0, 'INTERNAL'),
+                                       (b'not a tar' * 100, 0, 'INTERNAL'),
+                                       (tar(entry('a'), entry('a/../../x')), 0, 'SNAPSHOT_REJECTED'),
+                                       (tar(entry('a'), entry('l', tarfile.SYMTYPE, linkname='/')), 0,
+                                        'SNAPSHOT_REJECTED'),
+                                       (tar(entry('a'), entry('a')), 0, 'INTERNAL')):
+            with self.subTest(archive=archive[:16], status=status):
+                code, records, job = self.run_job(path=self.stub_git(archive, status))
+                self.assertEqual((code, records[0], [r.get('error') for r in records]),
+                                 (1, {'commit': pinned}, [None, error]))
+                self.assertFalse((job / 'source').exists())
 
     def test_empty_repo_has_no_commit(self):
         code, records, _ = self.run_job()

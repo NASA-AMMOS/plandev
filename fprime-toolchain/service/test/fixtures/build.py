@@ -1,7 +1,9 @@
-"""Temporary 2.12b worker. Build the M1 starter in the lease, optionally breaking it after a good build."""
+"""Temporary 2.12b worker. Build from Init's response in a separate lease."""
+import json
 import os
 from pathlib import Path
 import resource
+import shutil
 import subprocess
 import sys
 
@@ -27,16 +29,32 @@ for name in ('HOME', 'TMPDIR', 'CARGO_TARGET_DIR'):
 
 python = [sys.executable, '-I', '-S']
 subprocess.run(['/usr/bin/git', '--version'], check=True)
-subprocess.run([*python, '/usr/local/bin/fprime-project-init', 'project',
-                '--dictionary', '/MathDeploymentTopologyDictionary.json'], check=True)
-build = [*python, '/usr/local/bin/fprime-project-build', 'project', 'startup']
+
+# Recreate the returned files as the snapshot worker would, including the linker mode.
+for file in json.load(sys.stdin.buffer)['files']:
+    relative = Path(file['path'])
+    assert not relative.is_absolute() and '..' not in relative.parts
+    path = Path('project') / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open('xb') as out:
+        out.write(file['content'].encode('utf-8'))
+    if relative == Path('.cargo/wasm-link'):
+        path.chmod(0o700)
+
+package = Path('project')
+build = [*python, '/usr/local/bin/fprime-project-build', package, 'power']
 subprocess.run(build, check=True)
-artifact = Path('project/out/startup.wasm')
+artifact = package / 'out/power.wasm'
 good = artifact.read_bytes()
 assert good.startswith(b'\0asm')
 
 if sys.argv[1] == 'break':
-    with Path('project/src/bin/startup.rs').open('a') as source:
+    # A new sequence needs no manifest edit. Breaking the starter must preserve its verified wasm.
+    bins = package / 'src/bin'
+    shutil.copyfile(bins / 'power.rs', bins / 'second.rs')
+    subprocess.run([*build[:-1], 'second'], check=True)
+    assert (package / 'out/second.wasm').read_bytes().startswith(b'\0asm')
+    with (bins / 'power.rs').open('a') as source:
         source.write('\ncore::compile_error!("intentional smoke failure");\n')
     failed = subprocess.run(build)
     assert failed.returncode != 0

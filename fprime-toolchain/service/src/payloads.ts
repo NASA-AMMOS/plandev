@@ -7,6 +7,7 @@
  */
 
 export type InitRequest = {
+  /** Name of the root sequence package. The shared dictionary crate is always mission. */
   crateName: string;
   sequenceName: string;
   profile?: string;
@@ -113,8 +114,9 @@ export class InvalidRequest extends Error {}
 
 // Cargo package and bin names; also the starter's file name, src/bin/<sequenceName>.rs.
 const NAME = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
-// The profile_<name>.toml file names; which exist is checked against the image in 2.20.
-const PROFILE = /^[a-z][a-z0-9_-]{0,63}$/;
+// The image pins these three upstream profiles. Both names also become workspace path segments.
+const PROFILE = /^(restrict|recommended|reference)$/;
+const RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
 const SHA256 = /^[0-9a-f]{64}$/;
 
 export function parseInitRequest(body: unknown): InitRequest {
@@ -124,6 +126,9 @@ export function parseInitRequest(body: unknown): InitRequest {
     sequenceName: requireStringMatching(fields, "sequenceName", NAME),
     dictionaryText: requireNonemptyString(fields, "dictionaryText"),
   };
+  if (request.crateName === "mission" || RESERVED.test(request.crateName)) throw new InvalidRequest("crateName is reserved");
+  if (RESERVED.test(request.sequenceName)) throw new InvalidRequest("sequenceName is reserved");
+  if (!request.dictionaryText.isWellFormed()) throw new InvalidRequest("dictionaryText must be valid Unicode");
   if (Object.hasOwn(fields, "profile")) request.profile = requireStringMatching(fields, "profile", PROFILE);
   return request;
 }

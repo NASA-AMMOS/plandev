@@ -1,30 +1,23 @@
 #!/usr/bin/env python3
-"""Initialize an F Prime sequence project: `fprime-wasm init`, adapted to this image.
+"""Generate a fresh Cargo workspace in a leased job directory.
 
-    fprime-project-init <dir> --dictionary <file.json> [--name <crate>] [--sequence startup] [--profile <name>]
+    fprime-project-init --name <package> --sequence <sequence> [--profile <name>]
 
-Upstream's project, then:
-  - no `[[bin]]` for the starter: with the host-stub patch Cargo discovers src/bin/*.rs itself, so a new
-    sequence is just a new file (fprime-wasm 0.2's init writes none either)
-  - the starter's `todo!()` becomes a comment, so it builds, under any profile (`todo!` is a macro)
-  - the restriction profiles from /opt/fprime/profiles; `--profile` names one on the starter
-  - a Cargo.lock, resolved offline from the vendored crates, so a read-only copy can be checked
-  - no .gitignore, which the PlanDev workspace reserves
-
-Only files <dir> doesn't already have are written, so a second run fills in what's missing and changes
-nothing else.
+Read the parcel dictionary from stdin. Return the workspace as relative UTF-8 files on stdout.
+Node removes the job directory after success, failure or cancellation.
 """
 import argparse
+import json
 import os
+from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import sys
-import tempfile
-import tomllib
 
 # Where the Dockerfile puts upstream's restriction profiles (profile_<name>.toml), checksum-verified.
-PROFILES = '/opt/fprime/profiles'
+PROFILES = Path('/opt/fprime/profiles')
 
 
 def fail(message):
@@ -40,100 +33,135 @@ def replace_once(text, old, new, what):
     return text.replace(old, new)
 
 
+# Node accepts a 32 MiB request. Leave 2 MiB for generated files and JSON framing (service/src/init.ts).
+INPUT_LIMIT = 32 * 1024 * 1024
+OUTPUT_LIMIT = INPUT_LIMIT + 2 * 1024 * 1024
+NAME = re.compile(r'[A-Za-z][A-Za-z0-9_-]{0,63}')
+RESERVED = re.compile(r'con|prn|aux|nul|com[1-9]|lpt[1-9]', re.IGNORECASE)
+
+
+def split_workspace(root: Path, package: str, sequence: str, profile: str | None):
+    """Keep sequences in the root package and move the shared mission library into dictionary/ (D16)."""
+    dictionary = root / 'dictionary'
+
+    # Init ran with --name mission, so the starter and its test already import the shared crate.
+    (dictionary / 'src').mkdir()
+    (root / 'src/lib.rs').rename(dictionary / 'src/lib.rs')
+    for path in PROFILES.glob('profile_*.toml'):
+        shutil.copy(path, root)
+    (root / '.gitignore').unlink()  # Reserved by the workspace service.
+
+    # The generated todo!() would panic and the restrict profile rejects it at compile time.
+    source = root / 'src/bin' / f'{sequence}.rs'
+    text = replace_once(source.read_text(), '    todo!()\n',
+                        '    // Commands, telemetry and parameters of the dictionary: start typing a '
+                        'component name.\n', 'todo!()')
+    if profile:
+        text = replace_once(text, '#[fprime_main]\n', f'#[fprime_main({profile})]\n', '#[fprime_main]')
+    source.write_text(text)
+
+    with (dictionary / 'src/lib.rs').open('a') as lib:
+        lib.write('\npub use fprime_core;\n')
+    (dictionary / 'build.rs').write_text('fn main() { fprime_build::generate("commands.json"); }\n')
+    (root / 'build.rs').unlink()
+    with (root / '.cargo/config.toml').open('a') as config:
+        config.write('\n[env]\nFPRIME_DICTIONARY = { value = "dictionary/commands.json", relative = true, force = true }\n')
+
+    # Reuse the pinned template's dependency versions, wasm feature and release settings.
+    manifest = (root / 'Cargo.toml').read_text()
+    header, rest = manifest.split('[features]')
+    features, rest = rest.split('[dependencies]')
+    deps, rest = rest.split('[dev-dependencies]')
+    tests, rest = rest.split('[lib]')
+    # Drop 0.1.10's explicit bin. With the host stub, Cargo can discover every src/bin/*.rs.
+    library, rest = rest.split('[[bin]]')
+    _, release = rest.split('[profile.release]')
+    (dictionary / 'Cargo.toml').write_text(header + '[dependencies]' + deps + '[lib]' + library.rstrip() + '\n')
+    (root / 'Cargo.toml').write_text(f'''[package]
+name = "{package}"
+edition = "2024"
+publish = false
+
+[features]
+{features.strip()}
+
+[dependencies]
+mission.workspace = true
+
+[dev-dependencies]
+{tests.strip()}
+
+[workspace]
+resolver = "3"
+members = ["dictionary"]
+
+[workspace.dependencies]
+mission = {{ path = "dictionary" }}
+
+[profile.release]''' + release)
+    (root / 'README.md').write_text(
+        '# F Prime sequences\n\nAdd sequences in `src/bin/<name>.rs`. '
+        'Import the shared dictionary with `use mission::*;`.\n')
+    subprocess.run(['cargo', 'generate-lockfile', '--offline', '--quiet'], cwd=root, check=True, stdout=sys.stderr)
+
+
+def collect_files(root: Path):
+    """Collect only regular UTF-8 files from the generated tree. Never send a partial list."""
+    files = []
+    remaining = OUTPUT_LIMIT
+    for path in root.rglob('*'):
+        # Traversal starts under root. Allow only the simple names the generator uses.
+        if ((not re.fullmatch(r'[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*|\.cargo|\.vscode', path.name))
+                or RESERVED.fullmatch(path.name.split('.')[0]) or path == root / 'target'):
+            fail('unexpected generated path')
+        info = path.lstat()
+        if stat.S_ISDIR(info.st_mode):
+            continue
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            fail('expected a regular file')
+        remaining -= info.st_size
+        if remaining < 0 or len(files) >= 64:
+            fail('generated workspace too large')
+        # read_text() could normalize CRLF in the dictionary, changing its hash.
+        files.append({'path': path.relative_to(root).as_posix(), 'content': path.read_bytes().decode('utf-8')})
+    payload = json.dumps({'files': files}, ensure_ascii=False).encode('utf-8')
+    if len(payload) > OUTPUT_LIMIT:
+        fail('generated workspace too large')
+    return payload
+
+
 def main():
-    parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
-    parser.add_argument('dir')
-    parser.add_argument('--dictionary', required=True)
-    parser.add_argument('--name', help="crate name; defaults to the existing project's, else the directory's")
-    parser.add_argument('--sequence', default='startup')
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument('--name', required=True)
+    parser.add_argument('--sequence', required=True)
     parser.add_argument('--profile')
     args = parser.parse_args()
+    for name in (args.name, args.sequence):
+        if not NAME.fullmatch(name) or RESERVED.fullmatch(name):
+            fail('invalid package or sequence name')
+    if args.name == 'mission':
+        fail('mission is the shared dictionary crate')
+    if args.profile is not None and (not NAME.fullmatch(args.profile)
+                                     or not (PROFILES / f'profile_{args.profile}.toml').is_file()):
+        fail('invalid profile')
 
-    dest = os.path.abspath(args.dir)
-
-    # The crate name is baked into generated files (`use <name>::*` in src/bin and tests), so on a re-run
-    # the files filled in must agree with the existing project's name, not the directory's.
-    name = args.name
-    if not name and os.path.isfile(f'{dest}/Cargo.toml'):
-        with open(f'{dest}/Cargo.toml', 'rb') as f:
-            name = tomllib.load(f)['package']['name']
-    name = name or os.path.basename(dest)
-
-    # Check the profile up front: otherwise the project is written and the starter fails to build later.
-    if args.profile and not os.path.isfile(f'{PROFILES}/profile_{args.profile}.toml'):
-        fail(f'no profile `{args.profile}`; this image has: '
-             + ', '.join(sorted(p[len('profile_'):-len('.toml')] for p in os.listdir(PROFILES))))
-
-    # Build the complete project in a scratch directory first. `fprime-wasm init` refuses a directory
-    # that is already a crate, so this is also what lets a second run fill in missing files.
-    with tempfile.TemporaryDirectory() as tmp:
-        new = f'{tmp}/project'
-        # Offline: the image's /.cargo/config.toml points Cargo at the vendored crates. init copies the
-        # dictionary into dictionary/ and generates the starter sequence src/bin/<sequence>.rs.
-        subprocess.run(['fprime-wasm', 'init', new, '--name', name, '--sequence', args.sequence,
-                        '--dictionary', os.path.abspath(args.dictionary)],
-                       check=True, stdout=subprocess.DEVNULL)
-
-        # TODO: remove this [[bin]] logic after fprime-wasm 0.2 is released.
-        # Cargo.toml: drop the starter's `[[bin]]`. Upstream gates each sequence behind
-        # `required-features = ["wasm"]` so host builds (`cargo test`) skip it; the image's host-stub patch
-        # makes host builds of sequences work, so Cargo's own discovery of src/bin/*.rs is enough and a new
-        # sequence never needs a manifest edit.
-        with open(f'{new}/Cargo.toml') as f:
-            manifest = f.read()
-        manifest = replace_once(manifest, f'[[bin]]\nname = "{args.sequence}"\nrequired-features = ["wasm"]\n'
-                                'test = false\nbench = false\n\n', '', 'the starter\'s [[bin]]')
-        with open(f'{new}/Cargo.toml', 'w') as f:
-            f.write(manifest)
-
-        # The starter sequence: upstream's body ends in `todo!()`, which panics when run and, being a macro,
-        # is rejected by the restrict profile. A comment builds under every profile.
-        starter = f'{new}/src/bin/{args.sequence}.rs'
-        with open(starter) as f:
-            source = f.read()
-        source = replace_once(source, '    todo!()\n',
-                              '    // Commands, telemetry and parameters of the dictionary: start typing a '
-                              'component name.\n', 'todo!()')
-        if args.profile:
-            # `#[fprime_main(restrict)]` checks the body against profile_restrict.toml at compile time.
-            source = replace_once(source, '#[fprime_main]\n', f'#[fprime_main({args.profile})]\n',
-                                  '#[fprime_main]')
-        with open(starter, 'w') as f:
-            f.write(source)
-
-        # The PlanDev workspace reserves .gitignore (it manages its own); everything else upstream generates
-        # (.cargo/, .vscode/, README.md, build.rs, sequencer.toml, src/lib.rs, tests/) is kept as is.
-        os.remove(f'{new}/.gitignore')
-        # All profiles, not just the one asked for, so any sequence can name any of them later.
-        for profile in os.listdir(PROFILES):
-            shutil.copy(f'{PROFILES}/{profile}', new)
-
-        # Copy into the destination only what it doesn't have. Existing files are never overwritten: the
-        # user may have edited them, and a re-run is for filling gaps, not resetting the project.
-        # `lexists` so a dangling symlink counts as present too, and is not followed.
-        written = []
-        for root, _, files in os.walk(new):
-            for file in files:
-                rel = os.path.relpath(os.path.join(root, file), new)
-                target = os.path.join(dest, rel)
-                if not os.path.lexists(target):
-                    os.makedirs(os.path.dirname(target), exist_ok=True)
-                    shutil.copy(os.path.join(root, file), target)  # keeps .cargo/wasm-link executable
-                    written.append(rel)
-
-    # Cargo.lock: upstream generates none. Resolving here (offline, so from the vendored crates only) pins
-    # the project to exactly what the image has, and lets a read-only copy of the project be checked
-    # (without a lockfile, `cargo check` tries to write one and fails). Run in the destination, not the
-    # scratch project, so it matches the project's actual Cargo.toml, edited or not.
-    if not os.path.exists(f'{dest}/Cargo.lock'):
-        subprocess.run(['cargo', 'generate-lockfile', '--quiet'], cwd=dest, check=True)
-        written.append('Cargo.lock')
-
-    for rel in sorted(written):
-        print(f'  wrote {rel}')
-    if not written:
-        print('  nothing to do: the project has every file')
+    for name in ('home', 'tmp', 'target'):
+        os.mkdir(name, 0o700)
+    dictionary_data = sys.stdin.buffer.read(INPUT_LIMIT + 1)
+    if not dictionary_data or len(dictionary_data) > INPUT_LIMIT:
+        fail('invalid dictionary size')
+    # Stage the exact original bytes outside the output tree. No workspace mount is needed.
+    Path('commands.json').write_bytes(dictionary_data)
+    root = Path('project')
+    root.mkdir(mode=0o700)
+    subprocess.run(['fprime-wasm', 'init', root, '--name', 'mission', '--sequence', args.sequence,
+                    '--dictionary', Path('commands.json').absolute()], check=True, stdout=subprocess.DEVNULL)
+    split_workspace(root, args.name, args.sequence, args.profile)
+    sys.stdout.buffer.write(collect_files(root))
 
 
 if __name__ == '__main__':
-    main()
+    try:
+        main()
+    except (OSError, ValueError, subprocess.CalledProcessError):
+        fail('could not generate the workspace')

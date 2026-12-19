@@ -4,8 +4,10 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, statfsSync } from "node:fs";
 import { it } from "node:test";
+import { runInitJob } from "../src/init.ts";
 import { runJob } from "../src/job.ts";
 import { LeasePool } from "../src/lease.ts";
+import type { InitSuccess } from "../src/payloads.ts";
 
 const script = `${import.meta.dirname}/fixtures/build.py`;
 const memoryFile = existsSync("/sys/fs/cgroup/memory.current")
@@ -20,8 +22,46 @@ it("refuses to run Git as the Compose root supervisor", () => {
   assert.equal(result.stdout.length, 0);
 });
 
-it("builds MathDeployment offline, then runs a good build alongside a failing one", async (t) => {
+function initRequest() {
+  const dictionaryText = readFileSync("/MathDeploymentTopologyDictionary.json", "utf8") + "\r\n";
+  return { crateName: "flight-ops", sequenceName: "power", profile: "restrict", dictionaryText };
+}
+
+it("generates a shared dictionary and a root sequence package, cleaning up even on failure", async () => {
+  const pool = await LeasePool.open({ parent: "/scratch", first: 20000, count: 1 });
+  const request = initRequest();
+  const signal = AbortSignal.timeout(60_000);
+  const bad = await runInitJob(pool, { ...request, dictionaryText: "invalid" }, signal);
+  assert.equal(bad.code, 1);
+  assert.equal(bad.stdout.length, 0);
+  assert.deepEqual(bad.cleanup, { released: true });
+
+  const good = await runInitJob(pool, request, signal);
+  assert.equal(good.code, 0, good.stderr);
+  assert.deepEqual(good.cleanup, { released: true });
+  const { files }: InitSuccess = JSON.parse(good.stdout.toString());
+  const contents = new Map(files.map(({ path, content }) => [path, content]));
+  assert.equal(contents.get("dictionary/commands.json"), request.dictionaryText);
+  assert.match(contents.get("Cargo.toml")!, /\[package\]\s+name = "flight-ops"/);
+  assert.match(contents.get("Cargo.toml")!, /\[workspace\]/);
+  assert.ok(!contents.has("build.rs"));
+  assert.match(contents.get("src/bin/power.rs")!, /use mission::\*;\s+#\[fprime_main\(restrict\)\]/);
+  for (const name of [
+    "Cargo.lock", ".cargo/wasm-link", ".vscode/settings.json", "profile_restrict.toml", "sequencer.toml",
+    "tests/power.rs", "dictionary/build.rs", "dictionary/src/lib.rs",
+  ]) {
+    assert.ok(contents.has(name), name);
+  }
+  assert.deepEqual(readdirSync("/scratch"), []);
+});
+
+it("builds the returned MathDeployment workspace offline, then runs good and failing builds together", async (t) => {
   const pool = await LeasePool.open({ parent: "/scratch", first: 20000, count: 2 });
+  const init = await runInitJob(pool, initRequest(), AbortSignal.timeout(60_000));
+  assert.equal(init.code, 0, init.stderr);
+  assert.deepEqual(init.cleanup, { released: true });
+  // Init's lease is gone. Each build gets only the files the Action would receive.
+  const input = init.stdout;
 
   async function builds(...modes: ("good" | "break")[]) {
     // Sample the whole container, including compiler children and tmpfs. Short peaks may be missed.
@@ -36,7 +76,7 @@ it("builds MathDeployment offline, then runs a good build alongside a failing on
     }, 100);
     try {
       const signal = AbortSignal.timeout(300_000);
-      const results = await Promise.all(modes.map((mode) => runJob(pool, "build", [mode], { script, signal })));
+      const results = await Promise.all(modes.map((mode) => runJob(pool, "build", [mode], { script, signal, input })));
       for (const [i, result] of results.entries()) {
         const log = result.stdout.toString() + result.stderr;
         assert.deepEqual(result.cleanup, { released: true });

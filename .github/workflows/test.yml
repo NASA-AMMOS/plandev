@@ -155,9 +155,9 @@ jobs:
           test "$(id -u)" = 0  # Otherwise the uid and group refusal tests would skip.
           /usr/bin/python3 -B -m unittest -v
           /usr/bin/python3 -B -O -m unittest -v
-      - name: Run Build Worker Tests
+      - name: Run Init and Build Worker Tests
         # No Rust compile: the worker tests use temporary directories (and, from 2.16, temporary git repos).
-        run: /usr/bin/python3 -B -m unittest -v test_project_build
+        run: /usr/bin/python3 -B -m unittest -v test_project_init test_project_build
 
   db-tests:
     runs-on: ubuntu-latest

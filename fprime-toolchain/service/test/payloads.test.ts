@@ -57,6 +57,13 @@ describe("parseInitRequest", () => {
     rejects(parseInitRequest, { ...validInit, dictionaryText: {} }, /dictionaryText must be/);
   });
 
+  it("reserves the shared crate name and rejects unavailable profiles and invalid workspace names", () => {
+    for (const crateName of ["mission", "NUL"]) rejects(parseInitRequest, { ...validInit, crateName }, /crateName/);
+    rejects(parseInitRequest, { ...validInit, sequenceName: "con" }, /sequenceName/);
+    rejects(parseInitRequest, { ...validInit, profile: "unknown" }, /profile/);
+    rejects(parseInitRequest, { ...validInit, dictionaryText: "\ud800" }, /dictionaryText/);
+  });
+
   it("never echoes a field's value", () => {
     const secret = "s3cret-dictionary";
     assert.throws(() => parseInitRequest({ ...validInit, crateName: secret + "/" }), (err: Error) => !err.message.includes(secret));

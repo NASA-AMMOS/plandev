@@ -1,0 +1,26 @@
+{
+  "name": "fprime-toolchain-service",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Internal HTTP service for the F Prime Rust toolchain (alpha)",
+  "scripts": {
+    "build": "tsc",
+    "start": "node src/main.ts",
+    "test": "bash -c 'node --test \"test/**/*.test.ts\" | tee fprime-toolchain-service-test-report.log; exit ${PIPESTATUS[0]}'"
+  },
+  "engines": {
+    "node": "24.x"
+  },
+  "devDependencies": {
+    "@tsconfig/node24": "^24.0.0",
+    "@types/express": "^5.0.6",
+    "@types/node": "24.13.3",
+    "@types/supertest": "^6.0.3",
+    "supertest": "^7.3.2",
+    "typescript": "5.9.3"
+  },
+  "dependencies": {
+    "express": "^5.3.0"
+  }
+}

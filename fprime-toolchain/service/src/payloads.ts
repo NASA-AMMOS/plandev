@@ -61,7 +61,8 @@ export const ERROR_CODES = [
   "BUSY", // 503: every job identity is in use; retry later
   // Reserved for the steps that return them: 2.14–2.18 (workspace and snapshot), 2.20–2.26.
   "WORKSPACE_NOT_FOUND",
-  "SEQUENCE_NOT_FOUND",
+  "SEQUENCE_NOT_FOUND", // missing or invalid sequence path in the snapshot
+  "SEQUENCE_TARGET_MISMATCH", // the file exists, but Cargo does not map the expected binary to it
   "NO_COMMIT",
   "SNAPSHOT_REJECTED", // the pinned commit has a link or special file, or passes the size or entry limit
   "DICTIONARY_MISMATCH", // missing or stale: run Sync Dictionary

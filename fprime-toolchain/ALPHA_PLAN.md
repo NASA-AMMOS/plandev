@@ -8,8 +8,8 @@ each reviewed in 10–30 minutes. Each commit leaves the build and tests green.
 decisions or findings, and set "Next up". It is the hand-off between work sessions. This file is for the
 alpha branches only; remove it before anything merges to `develop`.
 
-**Next up:** 2.22c, second review (failure cases). Run `./fprime-toolchain/smoke-test`
-in Compose to confirm the first half. 2.20–2.22b built, pending review. D15 (2026-12-16) gives
+**Next up:** 2.23. Run `./fprime-toolchain/smoke-test` in Compose to confirm the new
+2.22c failure cases. 2.20–2.22c built, pending review. D15 (2026-12-16) gives
 Node `DAC_OVERRIDE` and `FOWNER`: it cleans job scratch itself, with no cleanup helper, and spawns in the job
 directory, so the launcher's `--cwd` (2.10a) is gone.
 D13 puts the build workflow in Python. D14 uses a standard-library Python launcher and
@@ -846,7 +846,7 @@ D13 proposes the worker pipe contract.
     failure and treats stderr as a bounded log. Live pin reporting for HTTP timeouts
     stays in 2.26.
 
-- [ ] **2.22c. Smoke-test real builds before adding HTTP** (two 15–25 min reviews)
+- [x] **2.22c. Smoke-test real builds before adding HTTP** (two 15–25 min reviews)
 
   Run the Node runner against a disposable read-only Git repo in the image. Python tests
   cover preparation and file handling. Use real Cargo and fprime-wasm here for selection,
@@ -865,12 +865,17 @@ D13 proposes the worker pipe contract.
     root sequence. The second container mounts that volume read-only and runs the real
     worker through `buildJobInput`, `runJob` and `buildResult`. The broken sibling runs
     alongside the nested build and must return the same SHA with no module.
-  - [ ] In a follow-up review, change one input per case. Redirect a bin with `[[bin]]` to
-        another source (`SEQUENCE_NOT_FOUND`). Break the selected sequence or supply a
+  - [x] Change one input per case. Redirect a bin with `[[bin]]` to
+        another source or disable auto-discovery (`SEQUENCE_TARGET_MISMATCH`). Report the
+        requested path, any redirected path and the manifest to check. Keep `SEQUENCE_NOT_FOUND`
+        for missing or invalid paths. Break the selected sequence or supply a
         stale lockfile (`BUILD_FAILED`). Remove the nested `sequencer.toml` or set its guest memory
         to one byte while root limits still pass (`VERIFY_FAILED`).
-  - [ ] Change only the expected dictionary hash. Require the same SHA and
+  - [x] Change only the expected dictionary hash. Require the same SHA and
         `DICTIONARY_MISMATCH` before Cargo runs.
+  - Setup clones the good commit once per file change. Each failure must report its
+    own SHA, return no wasm and release the lease. Repeating the root and redirected
+    requests with only the hash changed checks that dictionary validation comes first.
 
 - [ ] **2.23. Compare seeded and empty targets** (image regression test, 20–30 min)
 

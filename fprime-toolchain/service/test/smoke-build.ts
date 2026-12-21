@@ -6,34 +6,42 @@ import { it } from "node:test";
 import { buildResult } from "../src/build.ts";
 import { runJob } from "../src/job.ts";
 import { LeasePool } from "../src/lease.ts";
-import { Failed } from "../src/payloads.ts";
+import { type BuildRequest, type ErrorCode, Failed } from "../src/payloads.ts";
 import { buildJobInput, requireReadOnlyWorkspaceMount } from "../src/workspace.ts";
 
 const memoryFile = existsSync("/sys/fs/cgroup/memory.current")
   ? "/sys/fs/cgroup/memory.current"
   : "/sys/fs/cgroup/memory/memory.usage_in_bytes";
 
-it("builds the requested startup from Git even with a broken sibling and a dirty working tree", async (t) => {
+it("builds the requested Git snapshot and preserves its commit on failure", async (t) => {
   await requireReadOnlyWorkspaceMount();
   const pool = await LeasePool.open({ parent: "/scratch", first: 20001, count: 2 });
   const dictionary = readFileSync("/MathDeploymentTopologyDictionary.json", "utf8") + "\r\n";
   const dictionaryHash = createHash("sha256").update(dictionary).digest("hex");
-  const expectedCommit = readFileSync("/ws/expected/commit", "utf8").trim();
+  const rootRequest = { workspaceLocation: "flight", sequencePath: "src/bin/startup.rs", dictionaryHash };
+  const nestedRequest = { ...rootRequest, sequencePath: "sequences/commissioning/src/bin/startup.rs" };
+  const redirected = { ...rootRequest, workspaceLocation: "redirect" };
   const expectedRootBinaryBytes = readFileSync("/ws/expected/flight-ops.wasm");
   const expectedNestedBinaryBytes = readFileSync("/ws/expected/commissioning.wasm");
   assert.notDeepEqual(expectedRootBinaryBytes, expectedNestedBinaryBytes);
 
-  async function build(sequencePath: string, expected: Buffer | "broken") {
-    const input = await buildJobInput({ workspaceLocation: "flight", sequencePath, dictionaryHash });
+  async function build(
+    request: BuildRequest,
+    expected: Buffer | ErrorCode,
+    { log, message }: { log?: RegExp; message?: string } = {},
+  ) {
+    const expectedCommit = readFileSync(`/ws/expected/${request.workspaceLocation}.commit`, "utf8").trim();
+    const input = await buildJobInput(request);
     const result = await runJob(pool, "build", [], { input, signal: AbortSignal.timeout(300_000) });
     assert.deepEqual(result.cleanup, { released: true });
-    if (expected === "broken") {
+    if (typeof expected === "string") {
       assert.throws(() => buildResult(result), (e) => {
         assert.ok(e instanceof Failed);
-        assert.equal(e.body.error, "BUILD_FAILED", result.stderr);
+        assert.equal(e.body.error, expected, result.stderr);
         assert.equal(e.body.commit, expectedCommit);
         assert.ok(!("wasmBase64" in e.body));
-        assert.match(e.body.log!, /intentional smoke failure/);
+        if (log) assert.match(e.body.log!, log);
+        if (message) assert.equal(e.body.message, message);
         return true;
       });
     } else {
@@ -44,7 +52,7 @@ it("builds the requested startup from Git even with a broken sibling and a dirty
     }
   }
 
-  async function measure(...jobs: [string, Buffer | "broken"][]) {
+  async function measure(...jobs: Parameters<typeof build>[]) {
     // Sample the whole container, including compiler children and tmpfs. Short peaks may be missed.
     const start = performance.now();
     let memory = 0, processes = 0, scratch = 0, leases = 0;
@@ -56,19 +64,62 @@ it("builds the requested startup from Git even with a broken sibling and a dirty
       scratch = Math.max(scratch, (blocks - bfree) * bsize);
     }, 100);
     try {
-      await Promise.all(jobs.map(([sequence, expected]) => build(sequence, expected)));
+      await Promise.all(jobs.map((job) => build(...job)));
       assert.equal(leases, jobs.length, "expected a separate live scratch directory per build");
       assert.deepEqual(readdirSync("/scratch"), []);
     } finally {
       clearInterval(timer);
       const seconds = ((performance.now() - start) / 1000).toFixed(1);
       const mib = (bytes: number) => Math.ceil(bytes / 2 ** 20);
-      t.diagnostic(`${jobs.map(([path]) => path).join(" + ")} in ${seconds}s, sampled peaks: ` +
+      t.diagnostic(`${jobs.map(([request]) => request.sequencePath).join(" + ")} in ${seconds}s, sampled peaks: ` +
         `${mib(memory)} MiB memory, ${processes} processes, ${mib(scratch)} MiB scratch`);
     }
   }
 
-  await measure(["src/bin/startup.rs", expectedRootBinaryBytes]);
-  await measure(["sequences/commissioning/src/bin/startup.rs", expectedNestedBinaryBytes], ["src/bin/broken.rs", "broken"]);
+  await measure([rootRequest, expectedRootBinaryBytes]);
+  await measure(
+    [nestedRequest, expectedNestedBinaryBytes],
+    [{ ...rootRequest, sequencePath: "src/bin/broken.rs" }, "BUILD_FAILED", { log: /intentional smoke failure/ }],
+  );
   assert.match(readFileSync("/ws/flight/src/bin/startup.rs", "utf8"), /uncommitted change/);
+
+  await t.test("distinguishes a missing file from a Cargo target mismatch", async () => {
+    await build({ ...rootRequest, sequencePath: "src/bin/missing.rs" }, "SEQUENCE_NOT_FOUND", {
+      message: "Sequence 'src/bin/missing.rs' was not found in the selected commit.",
+    });
+  });
+
+  await t.test("rejects a bin redirected to the other startup.rs", async () => {
+    await build(redirected, "SEQUENCE_TARGET_MISMATCH", {
+      message: "Requested 'src/bin/startup.rs', but Cargo maps the 'startup' binary to " +
+        "'sequences/commissioning/src/bin/startup.rs'. Check [[bin]] in 'Cargo.toml'.",
+    });
+  });
+
+  await t.test("explains why an existing sequence has no binary when autobins is disabled", async () => {
+    await build({ ...rootRequest, workspaceLocation: "no-autobins" }, "SEQUENCE_TARGET_MISMATCH", {
+      message: "'src/bin/startup.rs' exists, but Cargo lists no binary named 'startup' for this package. " +
+        "Check autobins and [[bin]] in 'Cargo.toml'.",
+    });
+  });
+
+  await t.test("refuses to update a stale lockfile", async () => {
+    await build({ ...rootRequest, workspaceLocation: "stale-lock" }, "BUILD_FAILED", { log: /cannot update the lock file/ });
+  });
+
+  await t.test("does not fall back to root limits when nested limits are missing", async () => {
+    await build({ ...nestedRequest, workspaceLocation: "missing-limits" }, "VERIFY_FAILED", { log: /could not read sequencer\.toml/ });
+  });
+
+  await t.test("respects a one-byte nested memory limit even though root limits pass", async () => {
+    await build({ ...nestedRequest, workspaceLocation: "tight-limits" }, "VERIFY_FAILED", { log: /guestMemorySize .*configured for 1\b/ });
+  });
+
+  await t.test("checks the parcel dictionary before Cargo target selection", async () => {
+    const wrongHash = "0".repeat(64);
+    await build({ ...rootRequest, dictionaryHash: wrongHash }, "DICTIONARY_MISMATCH");
+    // With the same commit and path, the mismatch must also win over the bin redirect above.
+    await build({ ...redirected, dictionaryHash: wrongHash }, "DICTIONARY_MISMATCH");
+  });
+  assert.deepEqual(readdirSync("/scratch"), []);
 });

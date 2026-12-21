@@ -36,6 +36,21 @@ def run(*args, cwd=repo):
     subprocess.run(args, cwd=cwd, check=True)
 
 
+# The build container cannot change HEAD. Give each failure its own copy of the good commit.
+def clone(name):
+    workspace = repo.parent / name
+    run('git', 'clone', '-q', '--no-hardlinks', repo, workspace)
+    return workspace
+
+
+def commit(workspace):
+    run('git', 'add', '-A', cwd=workspace)
+    run('git', '-c', 'user.name=Smoke', '-c', 'user.email=smoke@example.com',
+        'commit', '-qm', workspace.name, cwd=workspace)
+    sha = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=workspace)
+    (expected / f'{workspace.name}.commit').write_bytes(sha)
+
+
 # Recreate the returned files from the init step as the snapshot worker would, including the linker mode.
 for file in json.load(sys.stdin.buffer)['files']:
     relative = Path(file['path'])
@@ -49,6 +64,7 @@ for file in json.load(sys.stdin.buffer)['files']:
 
 # First check the unmodified Init response with its own lockfile.
 run('cargo', 'check', '--workspace', '--offline', '--locked')
+original_lock = (repo / 'Cargo.lock').read_bytes()
 
 # Same bin name, different packages. The default package deliberately disagrees with the root request.
 nested = repo / 'sequences/commissioning'
@@ -81,9 +97,7 @@ for project, command in ((repo, 'CMD_NO_OP()'), (nested, 'CMD_NO_OP_STRING("comm
 run('cargo', 'generate-lockfile', '--offline')
 
 run('git', 'init', '-q')
-run('git', 'add', '.')
-run('git', '-c', 'user.name=Smoke', '-c', 'user.email=smoke@example.com', 'commit', '-qm', 'fixture')
-(expected / 'commit').write_bytes(subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=repo))
+commit(repo)
 
 # Name each package directly, without using the worker's source selection or snapshot logic.
 # This will be the ground truth for these builds that the smoke test can check against
@@ -92,6 +106,29 @@ for project, package in ((repo, 'flight-ops'), (nested, 'commissioning')):
     module = Path(os.environ['CARGO_TARGET_DIR']) / 'wasm32v1-none/release/startup.wasm'
     run('fprime-wasm', 'verify', '--limits', 'sequencer.toml', module, cwd=project)
     shutil.move(module, expected / f'{package}.wasm')
+
+redirect = clone('redirect')
+with (redirect / 'Cargo.toml').open('a') as manifest:
+    manifest.write('\n[[bin]]\nname = "startup"\npath = "sequences/commissioning/src/bin/startup.rs"\n')
+commit(redirect)
+
+manual = clone('no-autobins')
+manifest = manual / 'Cargo.toml'
+manifest.write_text(manifest.read_text().replace('[package]', '[package]\nautobins = false'))
+commit(manual)
+
+stale = clone('stale-lock')
+(stale / 'Cargo.lock').write_bytes(original_lock)  # Predates the commissioning package.
+commit(stale)
+
+limits = Path('sequences/commissioning/sequencer.toml')
+missing = clone('missing-limits')
+(missing / limits).unlink()
+commit(missing)
+
+tight = clone('tight-limits')
+(tight / limits).write_text((repo / limits).read_text().replace('guest_memory = 8192', 'guest_memory = 1'))
+commit(tight)
 
 # Building from the working tree instead of the pinned commit must fail.
 (repo / 'src/bin/startup.rs').write_text('compile_error!("uncommitted change");\n')

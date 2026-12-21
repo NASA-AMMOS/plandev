@@ -233,6 +233,10 @@ def prepare_build(request, commit: str, job_dir: Path, seed: Path):
     try:
         project, sequence = find_project(snapshot, request['sequencePath'])
     except (ValueError, FileNotFoundError) as err:
+        # An lstat failure includes the private snapshot path in its message.
+        if isinstance(err, FileNotFoundError) and err.filename:
+            raise JobError('SEQUENCE_NOT_FOUND',
+                           f"Sequence '{request['sequencePath']}' was not found in the selected commit.") from None
         raise JobError('SEQUENCE_NOT_FOUND', str(err)) from None
     check_dictionary(snapshot, request['dictionaryHash'])
 
@@ -244,7 +248,7 @@ def prepare_build(request, commit: str, job_dir: Path, seed: Path):
     return project, sequence, snapshot / request['sequencePath'], target
 
 
-def build_and_verify(project: Path, sequence: str, source: Path, job_target: Path) -> bytes:
+def build_and_verify(project: Path, sequence: str, source: Path, job_target: Path, snapshot: Path) -> bytes:
     """Bind the selected file to Cargo's bin, then verify a private copy of the module."""
     metadata = subprocess.run(['cargo', 'metadata', '--format-version', '1', '--no-deps', '--locked'],
                               cwd=project, stdout=subprocess.PIPE)
@@ -260,10 +264,33 @@ def build_and_verify(project: Path, sequence: str, source: Path, job_target: Pat
 
     # An explicit [[bin]] can redirect the same name to another file. Workspace default-members
     # can also select a different package even when Cargo starts in the root package.
-    package = next((p for p in info['packages'] if Path(p['manifest_path']) == project / 'Cargo.toml'), None)
-    if not package or not any('bin' in t['kind'] and t['name'] == sequence and Path(t['src_path']) == source
-                              for t in package['targets']):
-        raise JobError('SEQUENCE_NOT_FOUND', 'Cargo does not list the selected file as the requested binary')
+    manifest = project / 'Cargo.toml'
+    package = next((p for p in info['packages'] if Path(p['manifest_path']) == manifest), None)
+    requested = source.relative_to(snapshot)
+    manifest_path = manifest.relative_to(snapshot)
+    if package is None:
+        raise JobError('SEQUENCE_TARGET_MISMATCH',
+                       f"Cargo did not list the package for '{requested}'. "
+                       f"Check workspace membership for '{manifest_path}'.")
+
+    binary = next((t for t in package['targets'] if 'bin' in t['kind'] and t['name'] == sequence), None)
+    if binary is None:
+        raise JobError('SEQUENCE_TARGET_MISMATCH',
+                       f"'{requested}' exists, but Cargo lists no binary named '{sequence}' for this package. "
+                       f"Check autobins and [[bin]] in '{manifest_path}'.")
+
+    actual = Path(binary['src_path'])
+    if actual != source:
+        # Never expose an absolute path from Cargo, even if a manifest points outside the snapshot.
+        normalized = Path(os.path.normpath(actual))
+        location = 'a file outside the workspace'
+        if normalized == source:
+            location = 'a noncanonical path for the same file'
+        elif normalized.is_relative_to(snapshot):
+            location = f"'{normalized.relative_to(snapshot)}'"
+        raise JobError('SEQUENCE_TARGET_MISMATCH',
+                       f"Requested '{requested}', but Cargo maps the '{sequence}' binary to {location}. "
+                       f"Check [[bin]] in '{manifest_path}'.")
 
     build = ['fprime-wasm', 'build', '--', '--package', package['name'], '--bin', sequence, '--locked']
     if subprocess.run(build, cwd=project, stdout=sys.stderr).returncode:
@@ -298,7 +325,7 @@ def job():
             raise JobError('INTERNAL', 'Expected CARGO_TARGET_DIR in the job directory')
         seed = Path(os.environ.get('FPRIME_TARGET_SEED', '/opt/fprime/target-seed'))
         project, sequence, source, target = prepare_build(request, commit, directory, seed)
-        data = build_and_verify(project, sequence, source, target)
+        data = build_and_verify(project, sequence, source, target, directory / 'source')
         emit({'wasmBase64': base64.b64encode(data).decode('ascii')})
     except JobError as err:
         emit({'error': err.code, 'message': str(err)})

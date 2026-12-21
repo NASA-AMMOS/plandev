@@ -67,7 +67,8 @@ it("generates a shared dictionary and a root sequence package over HTTP, cleanin
 
   // The setup job runs Git and the reference builds as the pool's only uid.
   // The next container mounts this disposable volume read-only for the real worker.
-  for (const dir of ["/ws/flight", "/ws/expected"]) {
+  for (const name of ["expected", "flight", "redirect", "no-autobins", "stale-lock", "missing-limits", "tight-limits"]) {
+    const dir = `/ws/${name}`;
     mkdirSync(dir, { mode: 0o755 });
     chownSync(dir, uid, uid);
   }

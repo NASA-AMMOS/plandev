@@ -17,7 +17,7 @@
 #     launch() { /usr/bin/python3 -I -S /opt/fprime/launcher.py -- "$@"; }
 #     launch /usr/bin/git --version
 #     launch /usr/bin/python3 -I -S /usr/local/bin/fprime-project-init --help
-#     launch /usr/bin/python3 -I -S /usr/local/bin/fprime-project-build --help'
+#     test -x /usr/local/bin/fprime-project-build'
 FROM rust:1.100.0-bookworm AS toolchain
 
 ARG FPRIME_WASM_VERSION=0.1.10
@@ -99,7 +99,7 @@ RUN mkdir -p /opt/fprime/profiles && cd /opt/fprime/profiles \
  && chmod -R a+rX /opt/fprime/profiles
 
 # `fprime-project-init`: `fprime-wasm init`, adapted to this image. `fprime-project-build`: build and verify
-# one sequence, keeping the last good .wasm. See the scripts.
+# one sequence from a Git snapshot and return the verified bytes to Node.
 COPY --chmod=755 fprime-project-init fprime-project-build /usr/local/bin/
 
 FROM node:24.18.0-bookworm-slim AS service-deps

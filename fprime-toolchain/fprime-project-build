@@ -1,21 +1,9 @@
 #!/usr/bin/env python3
-"""Build and verify one sequence of an F Prime sequence project.
+"""Build one sequence from a pinned Git snapshot in a fresh job directory.
 
-    fprime-project-build <project dir> <sequence> [--out <dir>]
-    fprime-project-build --job    (internal: one Build for the service, D13)
-
-  1. `fprime-wasm build -- --package <package> --bin <sequence>` selects only the requested binary
-  2. `fprime-wasm verify` on just that module: loads it on the on-board interpreter (spacewasm) and sizes
-     it against the project's sequencer.toml
-  3. return the verified bytes to Node, or atomically replace <out>/<sequence>.wasm for the CLI
-
-On any failure <out>/<sequence>.wasm is left as it was: what is there always passed verification, even if
-it is older than the source. The exit status says which happened; cargo's and verify's output pass through.
-
-Don't run two at once with the same CARGO_TARGET_DIR: both builds write target/.../<sequence>.wasm, so one can
-publish the other's module. The service gives each job a private target.
+Read one request from stdin. Report the commit, then the verified module or an error
+as newline-delimited JSON on stdout. Send tool output to stderr. Node owns cleanup.
 """
-import argparse
 import base64
 from contextlib import ExitStack
 import hashlib
@@ -28,7 +16,6 @@ import stat
 import subprocess
 import sys
 import tarfile
-import tempfile
 
 
 # WorkspacePaths.validatePath reserves these names even with an extension. Check raw
@@ -257,7 +244,7 @@ def prepare_build(request, commit: str, job_dir: Path, seed: Path):
     return project, sequence, snapshot / request['sequencePath'], target
 
 
-def build_and_verify(project: Path, sequence: str, source: Path, job_target: Path | None = None) -> bytes:
+def build_and_verify(project: Path, sequence: str, source: Path, job_target: Path) -> bytes:
     """Bind the selected file to Cargo's bin, then verify a private copy of the module."""
     metadata = subprocess.run(['cargo', 'metadata', '--format-version', '1', '--no-deps', '--locked'],
                               cwd=project, stdout=subprocess.PIPE)
@@ -268,7 +255,7 @@ def build_and_verify(project: Path, sequence: str, source: Path, job_target: Pat
     except ValueError:
         raise JobError('INTERNAL', 'Invalid Cargo metadata') from None
     target = Path(info['target_directory'])
-    if job_target is not None and target != job_target:
+    if target != job_target:
         raise JobError('BUILD_FAILED', 'Cargo target directory differs from the job target')
 
     # An explicit [[bin]] can redirect the same name to another file. Workspace default-members
@@ -321,46 +308,7 @@ def job():
         sys.exit(1)
 
 
-def fail(message):
-    sys.exit(f'fprime-project-build: {message}')
-
-
-def main():
-    if sys.argv[1:] == ['--job']:
-        return job()
-    parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
-    parser.add_argument('project')
-    parser.add_argument('sequence', help='the name of src/bin/<name>.rs or src/bin/<name>/main.rs')
-    parser.add_argument('--out', help='where <sequence>.wasm goes; default <project>/out')
-    args = parser.parse_args()
-
-    project = Path(args.project).resolve()
-    sequence = args.sequence
-    out = Path(args.out) if args.out else project / 'out'
-    artifact = out / f'{sequence}.wasm'
-
-    if '/' in sequence or sequence in ('', '.', '..'):
-        fail('expected a sequence name')
-    bins = project / 'src/bin'
-    source = bins / f'{sequence}.rs'
-    if not source.is_file():
-        source = bins / sequence / 'main.rs'
-    if not source.is_file():
-        fail(f'no sequence `{sequence}`: expected {bins}/{sequence}.rs or {bins}/{sequence}/main.rs')
-
-    try:
-        data = build_and_verify(project, sequence, source)
-        # Stage beside the destination for atomic publication. Jobs never write to out/.
-        out.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=out, prefix='.build-') as staging:
-            candidate = Path(staging) / artifact.name
-            candidate.write_bytes(data)
-            os.replace(candidate, artifact)
-    except (JobError, OSError) as err:
-        kept = f'; the preexisting {artifact} has not been changed' if artifact.exists() else ''
-        fail(f'{err}{kept}')
-    print(f'wrote {artifact} ({len(data)} bytes)')
-
-
 if __name__ == '__main__':
-    main()
+    if len(sys.argv) != 1:
+        sys.exit('fprime-project-build expects a JSON request on stdin, no arguments')
+    job()

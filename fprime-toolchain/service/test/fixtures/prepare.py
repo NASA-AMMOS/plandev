@@ -1,0 +1,97 @@
+"""Prepare the disposable Git repo and independent reference modules before the read-only run."""
+import json
+import os
+from pathlib import Path
+import resource
+import shutil
+import subprocess
+import sys
+
+assert os.environ['CARGO_NET_OFFLINE'] == 'true'
+assert resource.getrlimit(resource.RLIMIT_CORE) == (0, 0)
+assert resource.getrlimit(resource.RLIMIT_NPROC) == (4096, 4096)
+for mount in ('/', '/tmp'):
+    assert os.statvfs(mount).f_flag & os.ST_RDONLY, f'{mount} is writable'
+assert not os.path.ismount('/dev/shm')
+
+seed = Path('/opt/fprime/target-seed')
+for path in (seed, *seed.rglob('*')):
+    assert not os.access(path, os.W_OK), f'{path} is writable'
+    assert 'dependency_seed' not in path.name and path.suffix != '.wasm', path
+assert any((seed / 'release').rglob('libfprime_build-*.rlib'))
+assert any((seed / 'release').rglob('libfprime_macros-*.so'))
+assert any((seed / 'wasm32v1-none/release').rglob('libfprime_core-*.rlib'))
+
+for name in ('HOME', 'TMPDIR', 'CARGO_TARGET_DIR'):
+    directory = Path(os.environ[name])
+    assert directory.parent == Path.cwd()
+    directory.mkdir(mode=0o700)
+
+repo = Path('/ws/flight')
+expected = Path('/ws/expected')
+os.umask(0o022)  # Other job uids must be able to read Git's objects.
+
+
+def run(*args, cwd=repo):
+    subprocess.run(args, cwd=cwd, check=True)
+
+
+# Recreate the returned files from the init step as the snapshot worker would, including the linker mode.
+for file in json.load(sys.stdin.buffer)['files']:
+    relative = Path(file['path'])
+    assert not relative.is_absolute() and '..' not in relative.parts
+    path = repo / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open('xb') as out:
+        out.write(file['content'].encode('utf-8'))
+    if relative == Path('.cargo/wasm-link'):
+        path.chmod(0o700)
+
+# First check the unmodified Init response with its own lockfile.
+run('cargo', 'check', '--workspace', '--offline', '--locked')
+
+# Same bin name, different packages. The default package deliberately disagrees with the root request.
+nested = repo / 'sequences/commissioning'
+(nested / 'src/bin').mkdir(parents=True)
+for name in ('sequencer.toml', 'profile_restrict.toml'):
+    shutil.copyfile(repo / name, nested / name)
+(nested / 'Cargo.toml').write_text('''[package]
+name = "commissioning"
+edition = "2024"
+
+[features]
+wasm = []
+
+[dependencies]
+mission.workspace = true
+''')
+manifest = repo / 'Cargo.toml'
+manifest.write_text(manifest.read_text().replace(
+    'members = ["dictionary"]',
+    'members = ["dictionary", "sequences/commissioning"]\ndefault-members = ["sequences/commissioning"]'))
+with (repo / 'dictionary/src/lib.rs').open('a') as lib:
+    lib.write('\npub fn prepare() { CdhCore.cmdDisp.CMD_NO_OP(); }\n')
+
+starter = (repo / 'src/bin/startup.rs').read_text()
+for project, command in ((repo, 'CMD_NO_OP()'), (nested, 'CMD_NO_OP_STRING("commissioning")')):
+    (project / 'src/bin/startup.rs').write_text(starter.replace(
+        'set_fail_mode(FailMode::Checked);',
+        f'set_fail_mode(FailMode::Checked);\n    prepare();\n    CdhCore.cmdDisp.{command};'))
+(repo / 'src/bin/broken.rs').write_text('compile_error!("intentional smoke failure");\n')
+run('cargo', 'generate-lockfile', '--offline')
+
+run('git', 'init', '-q')
+run('git', 'add', '.')
+run('git', '-c', 'user.name=Smoke', '-c', 'user.email=smoke@example.com', 'commit', '-qm', 'fixture')
+(expected / 'commit').write_bytes(subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=repo))
+
+# Name each package directly, without using the worker's source selection or snapshot logic.
+# This will be the ground truth for these builds that the smoke test can check against
+for project, package in ((repo, 'flight-ops'), (nested, 'commissioning')):
+    run('fprime-wasm', 'build', '--', '--package', package, '--bin', 'startup', '--locked', cwd=project)
+    module = Path(os.environ['CARGO_TARGET_DIR']) / 'wasm32v1-none/release/startup.wasm'
+    run('fprime-wasm', 'verify', '--limits', 'sequencer.toml', module, cwd=project)
+    shutil.move(module, expected / f'{package}.wasm')
+
+# Building from the working tree instead of the pinned commit must fail.
+(repo / 'src/bin/startup.rs').write_text('compile_error!("uncommitted change");\n')

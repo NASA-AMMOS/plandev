@@ -8,7 +8,8 @@ each reviewed in 10–30 minutes. Each commit leaves the build and tests green.
 decisions or findings, and set "Next up". It is the hand-off between work sessions. This file is for the
 alpha branches only; remove it before anything merges to `develop`.
 
-**Next up:** 2.22c. 2.20–2.22b built, pending review. D15 (2026-12-16) gives
+**Next up:** 2.22c, second review (failure cases). Run `./fprime-toolchain/smoke-test`
+in Compose to confirm the first half. 2.20–2.22b built, pending review. D15 (2026-12-16) gives
 Node `DAC_OVERRIDE` and `FOWNER`: it cleans job scratch itself, with no cleanup helper, and spawns in the job
 directory, so the launcher's `--cwd` (2.10a) is gone.
 D13 puts the build workflow in Python. D14 uses a standard-library Python launcher and
@@ -852,13 +853,18 @@ D13 proposes the worker pipe contract.
   compilation and verification. Each request should pin one SHA, launch one worker,
   leave the mount unchanged and clean up. Failures must report the pin and no wasm.
 
-  - [ ] Replace the temporary build fixture with the real worker. Keep Init's offline workspace
+  - [x] Replace the temporary build fixture with the real worker. Keep Init's offline workspace
         check and concurrent good/bad builds. Update callers and remove the standalone
         build CLI and `--job` flag. Use direct locked `fprime-wasm build` and explicit
         `verify --limits` for independent reference builds.
-  - [ ] Build `src/bin/startup.rs` and `sequences/commissioning/src/bin/startup.rs` with
+  - [x] Build `src/bin/startup.rs` and `sequences/commissioning/src/bin/startup.rs` with
         different commands and a shared helper. Set `default-members` to the nested package.
         Require distinct bytes matching each package's reference, even with a broken sibling.
+  - First review: the setup container checks Init's files, commits the fixture and builds
+    both references on a disposable volume. It leaves an uncommitted compile error in the
+    root sequence. The second container mounts that volume read-only and runs the real
+    worker through `buildJobInput`, `runJob` and `buildResult`. The broken sibling runs
+    alongside the nested build and must return the same SHA with no module.
   - [ ] In a follow-up review, change one input per case. Redirect a bin with `[[bin]]` to
         another source (`SEQUENCE_NOT_FOUND`). Break the selected sequence or supply a
         stale lockfile (`BUILD_FAILED`). Remove the nested `sequencer.toml` or set its guest memory
@@ -885,7 +891,7 @@ D13 proposes the worker pipe contract.
   Get diagnostics from the compilation that produced the result, without running a
   second build or check.
 
-  - [ ] In job mode, pass `--message-format=json` through `fprime-wasm build --`. Stream tool
+  - [ ] Pass `--message-format=json` through `fprime-wasm build --`. Stream tool
         output and verification failures to stderr. Reserve stdout for D13. Keep human-readable
         logs bounded without buffering the full compiler output.
   - [ ] Save small fixtures from a real warning, compile error and verification failure.
@@ -1006,7 +1012,7 @@ D13 proposes the worker pipe contract.
   - [ ] Trace Node → launcher → Python and the D13 pipes. Explain commit selection,
         workspace writes, scratch lifetime, environment, limits, logs and errors.
   - [ ] Explain the alpha's trust assumptions, D14 network access, required Docker defaults
-        and when to review them. Only Build still uses the M1 CLI as a test fixture.
+        and when to review them.
 
 - [ ] **2.30. Register the project file types** (`deployment/`, 15–25 min)
 
@@ -1512,7 +1518,7 @@ cleanup fails, quarantine the lease and report the failure.
 Use the existing standard streams. No worker HTTP endpoint, extra descriptor or manifest
 in job-writable scratch. The 2.5 Action payloads stay unchanged.
 
-- **Input.** Node invokes the image's `fprime-project-build --job` through 2.10b. Write one
+- **Input.** Node invokes the image's `fprime-project-build` without arguments through 2.10b. Write one
   bounded JSON object to stdin and close it. Send `repo` (the path Node resolved in 2.14),
   `sequencePath` and `dictionaryHash`. Python derives all writable paths from the fresh cwd.
 - **Result.** Reserve stdout for newline-delimited JSON. After resolving Git, Python flushes
@@ -1637,7 +1643,7 @@ Checked against 0.2.0-rc.7 source and release notes, not built.
 - **`fprime-project-init` (Step 6):** update the manifest split (0.2 no longer generates `[[bin]]`),
   pass `--fprime-version`, and re-check the `todo!()` starter and `.gitignore` handling against 0.2's
   templates.
-- **`fprime-project-build` (Step 7):** publish `<name>.sym` beside `<name>.wasm` (same verify-then-rename),
+- **`fprime-project-build` (Step 7):** return `<name>.sym` alongside the verified module,
   and re-check `verify`'s arguments and exit status. The CRC section changes every artifact's bytes, so
   re-take any recorded hashes.
 - **Build response (D13 and Step 2.5):** the worker result and `BuildSuccess` will need `symBase64` beside

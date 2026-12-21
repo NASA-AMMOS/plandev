@@ -15,11 +15,11 @@ import tempfile
 import unittest
 from unittest import mock
 
-# Load the extensionless CLI without running main().
+# Load the extensionless worker without starting a job.
 SCRIPT = Path(__file__).with_name('fprime-project-build')
-CLI = runpy.run_path(str(SCRIPT))
-find_project, pin_commit = CLI['find_project'], CLI['pin_commit']
-extract, extract_commit, JobError = CLI['extract'], CLI['extract_commit'], CLI['JobError']
+WORKER = runpy.run_path(str(SCRIPT))
+find_project, pin_commit = WORKER['find_project'], WORKER['pin_commit']
+extract, extract_commit, JobError = WORKER['extract'], WORKER['extract_commit'], WORKER['JobError']
 
 
 def tar(*members):
@@ -230,7 +230,7 @@ class Job(unittest.TestCase):
         job = Path(tempfile.mkdtemp(dir=self.temp, prefix='job-'))
         if data is None:
             data = json.dumps(self.request(**inputs))
-        result = subprocess.run([sys.executable, '-I', '-S', str(SCRIPT), '--job'], cwd=job,
+        result = subprocess.run([sys.executable, '-I', '-S', str(SCRIPT)], cwd=job,
                                 input=data if isinstance(data, bytes) else data.encode(), capture_output=True,
                                 env={'PATH': path, 'HOME': str(job / 'home'), 'TMPDIR': str(job / 'tmp'),
                                      'CARGO_TARGET_DIR': str(job.resolve() / 'target'),
@@ -279,20 +279,20 @@ class Job(unittest.TestCase):
         release = self.temp / 'wasm32v1-none/release'
         release.mkdir(parents=True)
         with (release / 'large.wasm').open('wb') as f:
-            f.truncate(CLI['WASM_BYTES'] + 1)
+            f.truncate(WORKER['WASM_BYTES'] + 1)
         (release / 'empty.wasm').touch()
         (release / 'directory.wasm').mkdir()
         (release / 'real.wasm').write_bytes(b'good')
-        self.assertEqual(CLI['read_module'](self.temp, 'real'), b'good')
+        self.assertEqual(WORKER['read_module'](self.temp, 'real'), b'good')
         (release / 'link.wasm').symlink_to('real.wasm')
         for name in ('missing', 'large', 'empty', 'directory', 'link'):
             with self.subTest(name=name), self.assertRaises(JobError) as err:
-                CLI['read_module'](self.temp, name)
+                WORKER['read_module'](self.temp, name)
             self.assertEqual(err.exception.code, 'BUILD_FAILED')
         release.rename(self.temp / 'other')
         release.symlink_to(self.temp / 'other', target_is_directory=True)
         with self.assertRaises(JobError):
-            CLI['read_module'](self.temp, 'real')
+            WORKER['read_module'](self.temp, 'real')
 
     def test_prepares_committed_files_despite_dirty_tree(self):
         first = self.commit_workspace()
@@ -306,7 +306,7 @@ class Job(unittest.TestCase):
 
         job = self.temp / 'job'
         job.mkdir()
-        project, sequence, source, target = CLI['prepare_build'](self.request(), pinned, job, self.seed)
+        project, sequence, source, target = WORKER['prepare_build'](self.request(), pinned, job, self.seed)
         self.assertEqual(project, job / 'source/flight')
         self.assertEqual(sequence, 'run')
         self.assertEqual(source, project / 'src/bin/run.rs')
@@ -367,7 +367,7 @@ class Job(unittest.TestCase):
 
         directories = [self.temp / 'target-a', self.temp / 'target-b']
         with ThreadPoolExecutor(2) as pool:
-            jobs = [pool.submit(CLI['seed_target'], self.seed, target) for target in directories]
+            jobs = [pool.submit(WORKER['seed_target'], self.seed, target) for target in directories]
             for job in jobs:
                 job.result()
         targets = [target / 'release' for target in directories]
@@ -405,7 +405,7 @@ class Job(unittest.TestCase):
         target.mkdir()
         (target / 'existing').touch()
         with self.assertRaises(JobError):
-            CLI['seed_target'](self.seed, target)
+            WORKER['seed_target'](self.seed, target)
         self.assertTrue((target / 'existing').exists())
 
     def test_missing_sequence_after_pinning(self):

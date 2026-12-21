@@ -94,7 +94,7 @@ describe("buildResult", () => {
       rejects(job(pin + JSON.stringify({ wasmBase64: value }) + "\n"), commit, "INTERNAL", "worker returned invalid base64");
     }
     for (const [extra, message] of [
-      [1, "decoded module exceeds 8 MiB"],
+      [1, "decoded module exceeds 8388608 bytes"],
       [2, "encoded module exceeds the base64 size limit"],
     ] as const) {
       const encoded = Buffer.alloc(8 * 1024 * 1024 + extra).toString("base64");

@@ -34,7 +34,7 @@ export async function requireReadOnlyWorkspaceMount(): Promise<void> {
 
 export class WorkspaceNotFound extends Error {}
 
-/** Prepare stdin for fprime-project-build --job (D13) before taking a lease.
+/** Prepare stdin for fprime-project-build (D13) before taking a lease.
  * Only tests override the mount point. Python finds the project in the pinned snapshot. */
 export async function buildJobInput(body: unknown, root = WORKSPACE_ROOT): Promise<string> {
   const { workspaceLocation, sequencePath, dictionaryHash } = parseBuildRequest(body);

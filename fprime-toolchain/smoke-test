@@ -1,12 +1,26 @@
 #!/bin/sh
-# From a checkout with the root .env set up for Compose. Use a fresh container so the test's
-# lease pool and /scratch never share uids with a running service. No Action server needed.
+# Run from a checkout with the root .env set up for Compose. No Action server needed.
 set -eu
 cd "$(dirname "$0")/.."
 dictionary=sequencing-server/plugins/fprime-dictionary-parser/test/dictionary/MathDeploymentTopologyDictionary.json
 
-docker compose -f docker-compose.yml -f fprime-toolchain/docker-compose-fprime.yml \
-  run --rm --no-deps --build -T -e TMPDIR=/scratch \
-  -v "$PWD/fprime-toolchain/service/test:/app/test:ro" \
-  -v "$PWD/$dictionary:/MathDeploymentTopologyDictionary.json:ro" \
-  fprime_toolchain node --test --test-concurrency=1 test/job.test.ts test/cleanup.test.ts test/smoke.ts
+# Never use the stack's workspace store. Only the setup container can write the disposable volume.
+volume=$(docker volume create)
+trap 'docker volume rm "$volume" >/dev/null' EXIT
+run_smoke() {
+  mode=$1
+  shift
+  docker compose -f docker-compose.yml -f fprime-toolchain/docker-compose-fprime.yml -f - \
+    run --rm --no-deps -T -e TMPDIR=/scratch \
+    -v "$PWD/fprime-toolchain/service/test:/app/test:ro" \
+    -v "$PWD/$dictionary:/MathDeploymentTopologyDictionary.json:ro" "$@" <<EOF_COMPOSE
+volumes:
+  workspace_file_store: { external: true, name: "$volume" }
+services:
+  fprime_toolchain:
+    volumes: ["workspace_file_store:/ws:$mode"]
+EOF_COMPOSE
+}
+
+run_smoke rw --build fprime_toolchain node --test test/smoke.ts
+run_smoke ro fprime_toolchain node --test --test-concurrency=1 test/job.test.ts test/cleanup.test.ts test/smoke-build.ts

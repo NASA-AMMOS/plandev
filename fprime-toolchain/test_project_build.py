@@ -200,7 +200,7 @@ class Extract(unittest.TestCase):
 
 
 class Job(unittest.TestCase):
-    """--job through target seeding, run as Node runs it: -I -S, fresh cwd, request on stdin."""
+    """Test job preparation with real Git and files. Leave compilation to the image tests."""
 
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -222,16 +222,20 @@ class Job(unittest.TestCase):
         self.git('commit', '-q', '-m', name)
         return self.git('rev-parse', 'HEAD')
 
-    def run_job(self, data=None, path=os.environ['PATH'], sequence='flight/src/bin/run.rs', dictionary=b'{}'):
+    def request(self, sequence='flight/src/bin/run.rs', dictionary=b'{}'):
+        return {'repo': str(self.repo), 'sequencePath': sequence,
+                'dictionaryHash': hashlib.sha256(dictionary).hexdigest()}
+
+    def run_job(self, data=None, path=os.environ['PATH'], **inputs):
         job = Path(tempfile.mkdtemp(dir=self.temp, prefix='job-'))
         if data is None:
-            data = json.dumps({'repo': str(self.repo), 'sequencePath': sequence,
-                               'dictionaryHash': hashlib.sha256(dictionary).hexdigest()})
+            data = json.dumps(self.request(**inputs))
         result = subprocess.run([sys.executable, '-I', '-S', str(SCRIPT), '--job'], cwd=job,
                                 input=data if isinstance(data, bytes) else data.encode(), capture_output=True,
                                 env={'PATH': path, 'HOME': str(job / 'home'), 'TMPDIR': str(job / 'tmp'),
                                      'CARGO_TARGET_DIR': str(job.resolve() / 'target'),
                                      'FPRIME_TARGET_SEED': str(self.seed)})
+        self.assertTrue(result.stdout, result.stderr.decode(errors='replace'))
         lines = result.stdout.decode().splitlines()
         return result.returncode, [json.loads(line) for line in lines], job
 
@@ -261,20 +265,55 @@ class Job(unittest.TestCase):
         (bin / 'git').chmod(0o755)
         return f'{bin}:{os.environ["PATH"]}'
 
-    def test_pins_head_once_with_dirty_files(self):
+    def test_rejects_a_module_already_in_the_seed(self):
+        pinned = self.commit_workspace()
+        output = self.seed / 'wasm32v1-none/release/run.wasm'
+        output.parent.mkdir(parents=True)
+        output.write_bytes(b'stale')
+        code, records, _ = self.run_job()
+        pin, error = records
+        self.assertEqual((code, pin, error['error']), (1, {'commit': pinned}, 'BUILD_FAILED'))
+        self.assertIn('existing module', error['message'])
+
+    def test_rejects_missing_oversized_or_redirected_output(self):
+        release = self.temp / 'wasm32v1-none/release'
+        release.mkdir(parents=True)
+        with (release / 'large.wasm').open('wb') as f:
+            f.truncate(CLI['WASM_BYTES'] + 1)
+        (release / 'empty.wasm').touch()
+        (release / 'directory.wasm').mkdir()
+        (release / 'real.wasm').write_bytes(b'good')
+        self.assertEqual(CLI['read_module'](self.temp, 'real'), b'good')
+        (release / 'link.wasm').symlink_to('real.wasm')
+        for name in ('missing', 'large', 'empty', 'directory', 'link'):
+            with self.subTest(name=name), self.assertRaises(JobError) as err:
+                CLI['read_module'](self.temp, name)
+            self.assertEqual(err.exception.code, 'BUILD_FAILED')
+        release.rename(self.temp / 'other')
+        release.symlink_to(self.temp / 'other', target_is_directory=True)
+        with self.assertRaises(JobError):
+            CLI['read_module'](self.temp, 'real')
+
+    def test_prepares_committed_files_despite_dirty_tree(self):
         first = self.commit_workspace()
         (self.repo / 'mission/src/lib.rs').write_text('dirty')
         (self.repo / 'new.rs').write_text('untracked')
-        code, records, job = self.run_job()
-        self.assertEqual((code, records), (0, [{'commit': first}]))
-        for name in ('home', 'tmp', 'target', 'source'):
-            self.assertEqual(stat.S_IMODE((job / name).stat().st_mode), 0o700)
-        self.assertEqual(self.tree(job / 'source'), self.WORKSPACE)
-
-        # A later save moves HEAD, not an id already pinned.
+        (self.repo / 'dictionary/commands.json').write_text('{"later":true}')
         pinned = pin_commit(str(self.repo))
-        self.assertNotEqual(self.commit('a.rs', 'two'), pinned)
         self.assertEqual(pinned, first)
+        # Another save before preparation must not change the selected revision.
+        self.assertNotEqual(self.commit('later.rs', 'two'), pinned)
+
+        job = self.temp / 'job'
+        job.mkdir()
+        project, sequence, source, target = CLI['prepare_build'](self.request(), pinned, job, self.seed)
+        self.assertEqual(project, job / 'source/flight')
+        self.assertEqual(sequence, 'run')
+        self.assertEqual(source, project / 'src/bin/run.rs')
+        self.assertEqual(target, job / 'target')
+        self.assertEqual(self.tree(job / 'source'), self.WORKSPACE)
+        for directory in (job / 'source', target):
+            self.assertEqual(stat.S_IMODE(directory.stat().st_mode), 0o700)
 
     def test_snapshot_ignores_live_changes_after_pinning(self):
         pinned = self.commit_workspace()
@@ -294,30 +333,20 @@ class Job(unittest.TestCase):
         self.assertEqual(stat.S_IMODE((source / 'flight/.cargo/wasm-link').stat().st_mode), 0o700)
         self.assertEqual(stat.S_IMODE((source / 'flight/.cargo/config.toml').stat().st_mode), 0o600)
 
-    def test_dictionary_uses_committed_bytes(self):
-        pinned = self.commit_workspace()
-        (self.repo / 'dictionary/commands.json').write_text('{"later":true}')
-        code, records, _ = self.run_job()
-        self.assertEqual((code, records), (0, [{'commit': pinned}]))
-
     def test_missing_or_different_dictionary_stops_before_build(self):
         self.commit_workspace()
         # A matching package-local dictionary must not hide a stale or missing shared one.
         (self.repo / 'flight/dictionary').mkdir()
         pinned = self.commit('flight/dictionary/commands.json', '{}')
-        marker = self.temp / 'build-started'
-        for tool in ('cargo', 'fprime-wasm'):
-            stub = self.temp / tool
-            stub.write_text(f'#!/bin/sh\ntouch "{marker}"\nexit 1\n')
-            stub.chmod(0o755)
 
         def expect_mismatch(commit, parcel):
-            code, records, job = self.run_job(dictionary=parcel, path=f'{self.temp}:{os.environ["PATH"]}')
+            code, records, job = self.run_job(dictionary=parcel)
             pin, error = records
             self.assertEqual((code, pin, error['error']), (1, {'commit': commit}, 'DICTIONARY_MISMATCH'))
             self.assertIn('Sync Dictionary', error['message'])
             self.assertFalse((job / 'target').exists())
-            self.assertFalse(marker.exists())
+            for name in ('home', 'tmp'):
+                self.assertEqual(stat.S_IMODE((job / name).stat().st_mode), 0o700)
 
         expect_mismatch(pinned, b'{"later":true}')
         expect_mismatch(self.commit('dictionary/commands.json', '{}\n'), b'{}')
@@ -326,7 +355,6 @@ class Job(unittest.TestCase):
         expect_mismatch(self.git('rev-parse', 'HEAD'), b'{}')
 
     def test_concurrent_jobs_get_independent_writable_targets(self):
-        pinned = self.commit_workspace()
         release = self.seed / 'release'
         release.mkdir()
         for name, mode in (('build-script', 0o555), ('.fingerprint', 0o444)):
@@ -337,14 +365,13 @@ class Job(unittest.TestCase):
         release.chmod(0o555)
         self.addCleanup(release.chmod, 0o700)
 
+        directories = [self.temp / 'target-a', self.temp / 'target-b']
         with ThreadPoolExecutor(2) as pool:
-            jobs = [pool.submit(self.run_job) for _ in range(2)]
-        targets = []
-        for future in jobs:
-            code, records, job = future.result()
-            self.assertEqual((code, records), (0, [{'commit': pinned}]))
-            copy = job / 'target/release'
-            targets.append(copy)
+            jobs = [pool.submit(CLI['seed_target'], self.seed, target) for target in directories]
+            for job in jobs:
+                job.result()
+        targets = [target / 'release' for target in directories]
+        for copy in targets:
             self.assertEqual(self.tree(copy), self.tree(release))
             for name, mode in (('.', 0o700), ('build-script', 0o700), ('.fingerprint', 0o600)):
                 path = copy / name

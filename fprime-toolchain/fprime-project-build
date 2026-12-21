@@ -4,10 +4,10 @@
     fprime-project-build <project dir> <sequence> [--out <dir>]
     fprime-project-build --job    (internal: one Build for the service, D13)
 
-  1. `fprime-wasm build -- --bin <sequence>`: only this sequence, so a broken sibling doesn't block it
+  1. `fprime-wasm build -- --package <package> --bin <sequence>` selects only the requested binary
   2. `fprime-wasm verify` on just that module: loads it on the on-board interpreter (spacewasm) and sizes
      it against the project's sequencer.toml
-  3. on success of both, <out>/<sequence>.wasm (default <project>/out), replaced atomically
+  3. return the verified bytes to Node, or atomically replace <out>/<sequence>.wasm for the CLI
 
 On any failure <out>/<sequence>.wasm is left as it was: what is there always passed verification, even if
 it is older than the source. The exit status says which happened; cargo's and verify's output pass through.
@@ -16,6 +16,8 @@ Don't run two at once with the same CARGO_TARGET_DIR: both builds write target/.
 publish the other's module. The service gives each job a private target.
 """
 import argparse
+import base64
+from contextlib import ExitStack
 import hashlib
 import json
 import os
@@ -87,6 +89,8 @@ INPUT_LIMIT = 64 * 1024
 # A snapshot is the whole workspace, extracted into tmpfs that counts against the container's memory.
 SOURCE_BYTES = 256 * 1024 * 1024
 SOURCE_ENTRIES = 20_000
+# Base64 plus the two D13 records must fit the runner's 16 MiB stdout limit.
+WASM_BYTES = 8 * 1024 * 1024
 
 
 class JobError(Exception):
@@ -213,6 +217,80 @@ def seed_target(seed: Path, target: Path):
         raise JobError('INTERNAL', 'Cannot prepare the private Cargo target') from None
 
 
+def read_module(target: Path, sequence: str) -> bytes:
+    """Open each component below the job directory without following symlinks, even after Cargo ran."""
+    try:
+        with ExitStack() as stack:
+            parent = None
+            for directory in (target, 'wasm32v1-none', 'release'):
+                parent = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+                stack.callback(os.close, parent)
+            # O_NONBLOCK avoids waiting on a FIFO before fstat. Cargo itself hard-links regular outputs.
+            fd = os.open(f'{sequence}.wasm', os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+            stack.callback(os.close, fd)
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise JobError('BUILD_FAILED', 'Expected a regular wasm file')
+            with open(fd, 'rb', closefd=False) as module:
+                data = module.read(WASM_BYTES + 1)
+    except OSError as err:
+        raise JobError('BUILD_FAILED', f'Cannot read the built module ({err.strerror})') from None
+    if not data or len(data) > WASM_BYTES:
+        raise JobError('BUILD_FAILED', f'Expected a nonempty module of at most {WASM_BYTES} bytes')
+    return data
+
+
+def prepare_build(request, commit: str, job_dir: Path, seed: Path):
+    """Prepare the pinned sources and private target before running any project code."""
+    snapshot = job_dir / 'source'
+    extract_commit(request['repo'], commit, snapshot)
+    try:
+        project, sequence = find_project(snapshot, request['sequencePath'])
+    except (ValueError, FileNotFoundError) as err:
+        raise JobError('SEQUENCE_NOT_FOUND', str(err)) from None
+    check_dictionary(snapshot, request['dictionaryHash'])
+
+    target = job_dir / 'target'
+    seed_target(seed, target)
+    # The seed contains dependencies only. A successful job must produce its own module.
+    if os.path.lexists(target / 'wasm32v1-none/release' / f'{sequence}.wasm'):
+        raise JobError('BUILD_FAILED', 'Unexpected existing module in the job target')
+    return project, sequence, snapshot / request['sequencePath'], target
+
+
+def build_and_verify(project: Path, sequence: str, source: Path, job_target: Path | None = None) -> bytes:
+    """Bind the selected file to Cargo's bin, then verify a private copy of the module."""
+    metadata = subprocess.run(['cargo', 'metadata', '--format-version', '1', '--no-deps', '--locked'],
+                              cwd=project, stdout=subprocess.PIPE)
+    if metadata.returncode:
+        raise JobError('BUILD_FAILED', 'Cannot read locked Cargo metadata')
+    try:
+        info = json.loads(metadata.stdout)
+    except ValueError:
+        raise JobError('INTERNAL', 'Invalid Cargo metadata') from None
+    target = Path(info['target_directory'])
+    if job_target is not None and target != job_target:
+        raise JobError('BUILD_FAILED', 'Cargo target directory differs from the job target')
+
+    # An explicit [[bin]] can redirect the same name to another file. Workspace default-members
+    # can also select a different package even when Cargo starts in the root package.
+    package = next((p for p in info['packages'] if Path(p['manifest_path']) == project / 'Cargo.toml'), None)
+    if not package or not any('bin' in t['kind'] and t['name'] == sequence and Path(t['src_path']) == source
+                              for t in package['targets']):
+        raise JobError('SEQUENCE_NOT_FOUND', 'Cargo does not list the selected file as the requested binary')
+
+    build = ['fprime-wasm', 'build', '--', '--package', package['name'], '--bin', sequence, '--locked']
+    if subprocess.run(build, cwd=project, stdout=sys.stderr).returncode:
+        raise JobError('BUILD_FAILED', 'Sequence build failed')
+
+    # Stage in memory. The verifier reads the pipe as a file. Return the same bytes without reopening it.
+    # An explicit limits path prevents a missing package configuration falling back to stock limits.
+    data = read_module(target, sequence)
+    verify = ['fprime-wasm', 'verify', '--limits', 'sequencer.toml', '/dev/stdin']
+    if subprocess.run(verify, cwd=project, input=data, stdout=sys.stderr).returncode:
+        raise JobError('VERIFY_FAILED', 'Sequence verification failed')
+    return data
+
+
 def job():
     """One Build (D13): a JSON request on stdin, newline-delimited JSON on stdout, logs on stderr.
     Runs in the fresh job directory Node made. HOME, TMPDIR and CARGO_TARGET_DIR point inside it."""
@@ -227,23 +305,20 @@ def job():
     # Before any project code runs: Node keeps this id whatever happens next.
     emit({'commit': commit})
     try:
-        snapshot = Path('source').absolute()
-        extract_commit(request['repo'], commit, snapshot)
-        try:
-            find_project(snapshot, request['sequencePath'])
-        except (ValueError, FileNotFoundError) as err:
-            raise JobError('SEQUENCE_NOT_FOUND', str(err)) from None
-        check_dictionary(snapshot, request['dictionaryHash'])
         # Node sets CARGO_TARGET_DIR to the job's target and never forwards a seed override.
-        target = Path.cwd() / 'target'
-        if os.environ.get('CARGO_TARGET_DIR') != str(target):
+        directory = Path.cwd()
+        if os.environ.get('CARGO_TARGET_DIR') != str(directory / 'target'):
             raise JobError('INTERNAL', 'Expected CARGO_TARGET_DIR in the job directory')
         seed = Path(os.environ.get('FPRIME_TARGET_SEED', '/opt/fprime/target-seed'))
-        seed_target(seed, target)
+        project, sequence, source, target = prepare_build(request, commit, directory, seed)
+        data = build_and_verify(project, sequence, source, target)
+        emit({'wasmBase64': base64.b64encode(data).decode('ascii')})
     except JobError as err:
         emit({'error': err.code, 'message': str(err)})
         sys.exit(1)
-    # 2.22a: build and verify the project find_project chose.
+    except OSError as err:
+        emit({'error': 'INTERNAL', 'message': f'Cannot run the build tools ({err.strerror})'})
+        sys.exit(1)
 
 
 def fail(message):
@@ -259,53 +334,32 @@ def main():
     parser.add_argument('--out', help='where <sequence>.wasm goes; default <project>/out')
     args = parser.parse_args()
 
-    project = os.path.abspath(args.project)
+    project = Path(args.project).resolve()
     sequence = args.sequence
-    out = os.path.abspath(args.out or f'{project}/out')
-    artifact = f'{out}/{sequence}.wasm'
+    out = Path(args.out) if args.out else project / 'out'
+    artifact = out / f'{sequence}.wasm'
 
-    # The CLI takes a bin name, so keep it to one path component before checking either layout.
     if '/' in sequence or sequence in ('', '.', '..'):
         fail('expected a sequence name')
-    bins = Path(project) / 'src/bin'
-    if not (bins / f'{sequence}.rs').is_file() and not (bins / sequence / 'main.rs').is_file():
+    bins = project / 'src/bin'
+    source = bins / f'{sequence}.rs'
+    if not source.is_file():
+        source = bins / sequence / 'main.rs'
+    if not source.is_file():
         fail(f'no sequence `{sequence}`: expected {bins}/{sequence}.rs or {bins}/{sequence}/main.rs')
 
-    def kept():
-        return f'; the preexisting {artifact} has not been changed' if os.path.exists(artifact) else ''
-
-    # 1. Build. `--bin` because each sequence is its own crate: a plain build fails if any sequence in the
-    # project is broken. Release (no --debug): what flies, and what verify checks. Restriction profiles
-    # are enforced here, as compile errors from the macros.
-    # --locked: use Cargo.lock as it is. A missing or stale lock is an error rather than a write into the
-    # project, which may be a read-only mount.
-    if subprocess.run(['fprime-wasm', 'build', '--', '--bin', sequence, '--locked'], cwd=project).returncode != 0:
-        fail(f'build failed{kept()}')
-
-    # Where Cargo put it: ask Cargo rather than assume <project>/target, so CARGO_TARGET_DIR (set when the
-    # project is read-only, or per user) and any configured target-dir are followed.
-    metadata = subprocess.run(['cargo', 'metadata', '--format-version', '1', '--no-deps'], cwd=project,
-                              check=True, capture_output=True, text=True)
-    built = f'{json.loads(metadata.stdout)["target_directory"]}/wasm32v1-none/release/{sequence}.wasm'
-
-    # 2. Verify a private copy, then publish that same copy: the bytes written are exactly the bytes that
-    # passed, even if another build replaces the target dir's file meanwhile. The copy sits under <out> so
-    # the final rename is atomic (same filesystem) and a reader never sees a partial file, and in its own
-    # directory so it keeps the name <sequence>.wasm, which verify reports it by.
     try:
-        os.makedirs(out, exist_ok=True)
-    except OSError as err:
-        fail(f'cannot write to {out} ({err.strerror}): pass --out <dir>, e.g. when the project is read-only')
-    with tempfile.TemporaryDirectory(dir=out, prefix='.build-') as staging:
-        candidate = f'{staging}/{sequence}.wasm'
-        shutil.copyfile(built, candidate)
-        # Run from the project so verify measures against its sequencer.toml.
-        if subprocess.run(['fprime-wasm', 'verify', candidate], cwd=project).returncode != 0:
-            fail(f'verify failed{kept()}')
-        # 3. Publish.
-        os.replace(candidate, artifact)
-
-    print(f'wrote {artifact} ({os.path.getsize(artifact)} bytes)')
+        data = build_and_verify(project, sequence, source)
+        # Stage beside the destination for atomic publication. Jobs never write to out/.
+        out.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=out, prefix='.build-') as staging:
+            candidate = Path(staging) / artifact.name
+            candidate.write_bytes(data)
+            os.replace(candidate, artifact)
+    except (JobError, OSError) as err:
+        kept = f'; the preexisting {artifact} has not been changed' if artifact.exists() else ''
+        fail(f'{err}{kept}')
+    print(f'wrote {artifact} ({len(data)} bytes)')
 
 
 if __name__ == '__main__':

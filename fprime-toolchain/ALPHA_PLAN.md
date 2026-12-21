@@ -8,7 +8,7 @@ each reviewed in 10–30 minutes. Each commit leaves the build and tests green.
 decisions or findings, and set "Next up". It is the hand-off between work sessions. This file is for the
 alpha branches only; remove it before anything merges to `develop`.
 
-**Next up:** 2.22a. 2.21 built, pending review (2.20 too). D15 (2026-12-16) gives
+**Next up:** 2.22b. 2.20–2.22a built, pending review. D15 (2026-12-16) gives
 Node `DAC_OVERRIDE` and `FOWNER`: it cleans job scratch itself, with no cleanup helper, and spawns in the job
 directory, so the launcher's `--cwd` (2.10a) is gone.
 D13 puts the build workflow in Python. D14 uses a standard-library Python launcher and
@@ -806,20 +806,29 @@ D13 proposes the worker pipe contract.
         stdouts; the route's status and body. Removing the target, duplicate, stopped, count or
         reserved check each fails it. `npm test` 59 pass.
 
-- [ ] **2.22a. Build and verify the selected sequence in Python** (20–25 min)
+- [x] **2.22a. Build and verify the selected sequence in Python** (20–25 min)
 
   The worker should return exactly the wasm bytes it verified for this request.
   A broken sibling sequence shouldn't prevent the selected one from building.
 
-  - [ ] Connect 2.15a–2.19b in `fprime-project-build --job`. Call the M1 Step 7 logic as a
+  - [x] Connect 2.15a–2.19b in `fprime-project-build --job`. Call the M1 Step 7 logic as a
         function from the selected package directory. Pass `--locked` to `cargo metadata`
         and the selected bin build. Keep tool output off stdout.
-  - [ ] Read a bounded regular file from this job's target. Reject missing files and links.
+  - [x] Read a bounded regular file from this job's target. Reject missing files and symlinks.
         Never accept a caller's output path or reuse an old artifact. Run native `fprime-wasm verify`
         on a fresh staged copy using that package's `sequencer.toml`. Test a nondefault limit
         that rejects the module. Return the same bytes over D13 only on success.
-  - [ ] Distinguish `BUILD_FAILED` from `VERIFY_FAILED`. Test a broken sibling, compile error,
+  - [x] Distinguish `BUILD_FAILED` from `VERIFY_FAILED`. Test a broken sibling, compile error,
         stale lock, missing or oversized module and forced verification failure.
+  - In `--job` and the CLI, match the manifest and bin's `src_path` in locked Cargo metadata.
+    Pass `--package` and `--bin` explicitly so workspace defaults cannot select a sibling.
+    Stage at most 8 MiB in memory (fits 2.11a's 16 MiB stdout after base64). Pass those bytes
+    to `fprime-wasm verify --limits sequencer.toml /dev/stdin` from the selected package.
+    Only the CLI publishes locally. 2.22b should enforce the same 8 MiB decoded limit.
+  - Local offline MathDeployment check with Rust 1.100.0 and patched 0.1.10 crates: same-name
+    root and nested bins produced different verified bytes despite a changed `default-members`.
+    A redirected bin, stale lock, compile error, missing limits and a 1-byte guest memory limit
+    all failed without a module. Repeat through Node in the image in 2.22c.
 
 - [ ] **2.22b. Read the worker's result in Node** (`service/`, 15–25 min)
 
@@ -833,18 +842,26 @@ D13 proposes the worker pipe contract.
   - [ ] Test split, duplicate, truncated, oversized and out-of-order records, invalid base64,
         misleading logs and success followed by a failed exit.
 
-- [ ] **2.22c. Smoke-test a real Build before adding HTTP** (10–15 min)
+- [ ] **2.22c. Smoke-test real builds before adding HTTP** (two 15–25 min reviews)
 
-  Run the Node runner directly against a disposable read-only Git repo. This should
-  exercise the entire worker without an Action server or database.
+  Run the Node runner against a disposable read-only Git repo in the image. Python tests
+  cover preparation and file handling. Use real Cargo and fprime-wasm here for selection,
+  compilation and verification. Each request should pin one SHA, launch one worker,
+  leave the mount unchanged and clean up. Failures must report the pin and no wasm.
 
-  - [ ] Substitute the real Python worker for 2.12b's fixture. For each request, check for one
-        Build launch, one pinned SHA, verified bytes, an unchanged mount and clean teardown.
-  - [ ] Build `src/bin/startup.rs` and `sequences/commissioning/src/bin/startup.rs` separately.
-        Have them call different commands and share a helper. Check each against its own
-        M1 build and verify the modules differ.
-  - [ ] Change only the expected dictionary hash. Expect the same SHA, a failure before
-        Cargo runs and no artifact.
+  - [ ] Replace the temporary build fixture with the real worker. Keep Init's offline workspace
+        check and concurrent good/bad builds. Update callers and remove the standalone
+        build CLI and `--job` flag. Use direct locked `fprime-wasm build` and explicit
+        `verify --limits` for independent reference builds.
+  - [ ] Build `src/bin/startup.rs` and `sequences/commissioning/src/bin/startup.rs` with
+        different commands and a shared helper. Set `default-members` to the nested package.
+        Require distinct bytes matching each package's reference, even with a broken sibling.
+  - [ ] In a follow-up review, change one input per case. Redirect a bin with `[[bin]]` to
+        another source (`SEQUENCE_NOT_FOUND`). Break the selected sequence or supply a
+        stale lockfile (`BUILD_FAILED`). Remove the nested `sequencer.toml` or set its guest memory
+        to one byte while root limits still pass (`VERIFY_FAILED`).
+  - [ ] Change only the expected dictionary hash. Require the same SHA and
+        `DICTIONARY_MISMATCH` before Cargo runs.
 
 - [ ] **2.23. Compare seeded and empty targets** (image regression test, 20–30 min)
 

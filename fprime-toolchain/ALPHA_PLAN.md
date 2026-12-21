@@ -8,7 +8,7 @@ each reviewed in 10–30 minutes. Each commit leaves the build and tests green.
 decisions or findings, and set "Next up". It is the hand-off between work sessions. This file is for the
 alpha branches only; remove it before anything merges to `develop`.
 
-**Next up:** 2.22b. 2.20–2.22a built, pending review. D15 (2026-12-16) gives
+**Next up:** 2.22c. 2.20–2.22b built, pending review. D15 (2026-12-16) gives
 Node `DAC_OVERRIDE` and `FOWNER`: it cleans job scratch itself, with no cleanup helper, and spawns in the job
 directory, so the launcher's `--cwd` (2.10a) is gone.
 D13 puts the build workflow in Python. D14 uses a standard-library Python launcher and
@@ -830,17 +830,20 @@ D13 proposes the worker pipe contract.
     A redirected bin, stale lock, compile error, missing limits and a 1-byte guest memory limit
     all failed without a module. Repeat through Node in the image in 2.22c.
 
-- [ ] **2.22b. Read the worker's result in Node** (`service/`, 15–25 min)
+- [x] **2.22b. Read the worker's result in Node** (`service/`, 15–25 min)
 
   A worker can print a success record and still fail before it exits. Node should discard
   the wasm on any failure but keep the commit id if the worker already reported it.
 
-  - [ ] Implement the D13 reader with 2.11a's byte limits. Bound records before parsing
+  - [x] Implement the D13 reader with 2.11a's byte limits. Bound records before parsing
         and check encoded and decoded sizes. Validate the pin and final record independently.
-  - [ ] Require one pin, one success record, complete streams, zero exit and successful
+  - [x] Require one pin, one success record, complete streams, zero exit and successful
         cleanup. Reject signals, cancellation and invalid responses.
-  - [ ] Test split, duplicate, truncated, oversized and out-of-order records, invalid base64,
+  - [x] Test split, duplicate, truncated, oversized and out-of-order records, invalid base64,
         misleading logs and success followed by a failed exit.
+  - `buildResult` reads the completed `runJob` result. It keeps the first valid pin on
+    failure and treats stderr as a bounded log. Live pin reporting for HTTP timeouts
+    stays in 2.26.
 
 - [ ] **2.22c. Smoke-test real builds before adding HTTP** (two 15–25 min reviews)
 

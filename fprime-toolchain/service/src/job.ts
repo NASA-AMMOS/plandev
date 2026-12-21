@@ -72,7 +72,7 @@ export type StopReason = "aborted" | "stdout over limit" | "pipes held open";
 export interface JobResult {
   code: number | null;
   signal: NodeJS.Signals | null;
-  /** stdout is our build result. If job stops due to limit, even after a stop: 2.22b (once implemented) will keep a commit id the worker reported before failing. */
+  /** Retain the start of stdout even on overflow so buildResult can still recover the commit. */
   stdout: Buffer;
   stderr: string;
   stderrTruncated: boolean;

@@ -1,6 +1,6 @@
 import express from "express";
 import { Busy } from "./lease.ts";
-import { errorBody, type ErrorBody, InvalidRequest } from "./payloads.ts";
+import { errorBody, type ErrorBody, Failed, InvalidRequest } from "./payloads.ts";
 import { WorkspaceNotFound } from "./workspace.ts";
 
 /**
@@ -10,7 +10,10 @@ import { WorkspaceNotFound } from "./workspace.ts";
 export type JsonHandler = (body: unknown, signal: AbortSignal) => Promise<object>;
 
 export type AppOptions = {
-  /** Mounted at POST /init and POST /build once given; none yet (2.20 and later). */
+  /**
+   * Mounted at POST /init and POST /build once given. No caller authentication: under D14 any process on the
+   * toolchain network, a running job included, may request work (accepted for the alpha, 2.21).
+   */
   init?: JsonHandler;
   build?: JsonHandler;
   /** Overrides for tests. */
@@ -92,6 +95,7 @@ function deadline(ms: number): express.RequestHandler {
  * of it, so the dictionary text or a file would leak. Handlers keep values out of their messages (2.5).
  */
 function toErrorResponse(err: unknown): [number, ErrorBody] {
+  if (err instanceof Failed) return [err.status, err.body];
   if (err instanceof InvalidRequest) return [400, errorBody("INVALID_REQUEST", err.message)];
   if (err instanceof WorkspaceNotFound) return [404, errorBody("WORKSPACE_NOT_FOUND", "workspace not found")];
   if (err instanceof Busy) return [503, errorBody("BUSY", err.message)];

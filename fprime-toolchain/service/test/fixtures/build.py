@@ -1,4 +1,4 @@
-"""Temporary 2.12b worker. Build from Init's response in a separate lease."""
+"""Temporary 2.12b worker. Check or build from Init's response in a separate lease."""
 import json
 import os
 from pathlib import Path
@@ -42,6 +42,10 @@ for file in json.load(sys.stdin.buffer)['files']:
         path.chmod(0o700)
 
 package = Path('project')
+if sys.argv[1] == 'check':
+    # 2.21: the files alone resolve and type-check against the image's crates, lockfile unchanged.
+    subprocess.run(['cargo', 'check', '--workspace', '--offline', '--locked'], cwd=package, check=True)
+    sys.exit(0)
 build = [*python, '/usr/local/bin/fprime-project-build', package, 'power']
 subprocess.run(build, check=True)
 artifact = package / 'out/power.wasm'

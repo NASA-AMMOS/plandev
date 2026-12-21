@@ -4,10 +4,12 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, statfsSync } from "node:fs";
 import { it } from "node:test";
-import { runInitJob } from "../src/init.ts";
+import type { AddressInfo } from "node:net";
+import { initRoute } from "../src/init.ts";
 import { runJob } from "../src/job.ts";
 import { LeasePool } from "../src/lease.ts";
-import type { InitSuccess } from "../src/payloads.ts";
+import type { ErrorBody, InitSuccess } from "../src/payloads.ts";
+import { createApp } from "../src/server.ts";
 
 const script = `${import.meta.dirname}/fixtures/build.py`;
 const memoryFile = existsSync("/sys/fs/cgroup/memory.current")
@@ -27,21 +29,35 @@ function initRequest() {
   return { crateName: "flight-ops", sequenceName: "power", profile: "restrict", dictionaryText };
 }
 
-it("generates a shared dictionary and a root sequence package, cleaning up even on failure", async () => {
-  const pool = await LeasePool.open({ parent: "/scratch", first: 20000, count: 1 });
-  const request = initRequest();
-  const signal = AbortSignal.timeout(60_000);
-  const bad = await runInitJob(pool, { ...request, dictionaryText: "invalid" }, signal);
-  assert.equal(bad.code, 1);
-  assert.equal(bad.stdout.length, 0);
-  assert.deepEqual(bad.cleanup, { released: true });
+/** POST /init over real HTTP as the Action sends it, through main.ts's wiring. The image has no supertest. */
+async function postInit(pool: LeasePool, body: object) {
+  const server = createApp({ init: (b, signal) => initRoute(pool, b, signal) }).listen(0);
+  try {
+    const { port } = server.address() as AddressInfo;
+    const res = await fetch(`http://127.0.0.1:${port}/init`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    return { status: res.status, body: (await res.json()) as InitSuccess & ErrorBody };
+  } finally {
+    server.close();
+  }
+}
 
-  const good = await runInitJob(pool, request, signal);
-  assert.equal(good.code, 0, good.stderr);
-  assert.deepEqual(good.cleanup, { released: true });
-  const { files }: InitSuccess = JSON.parse(good.stdout.toString());
+it("generates a shared dictionary and a root sequence package over HTTP, cleaning up even on failure", async () => {
+  const pool = await LeasePool.open({ parent: "/scratch", first: 20000, count: 1 });
+  const body = initRequest();
+  const bad = await postInit(pool, { ...body, dictionaryText: "invalid" });
+  assert.equal(bad.status, 422);
+  assert.deepEqual(bad.body, { error: "INIT_FAILED", message: "fprime-project-init: could not generate the workspace" });
+  assert.deepEqual(readdirSync("/scratch"), []);
+
+  const good = await postInit(pool, body);
+  assert.equal(good.status, 200, JSON.stringify(good.body));
+  const { files }: InitSuccess = good.body;
   const contents = new Map(files.map(({ path, content }) => [path, content]));
-  assert.equal(contents.get("dictionary/commands.json"), request.dictionaryText);
+  assert.equal(contents.get("dictionary/commands.json"), body.dictionaryText);
   assert.match(contents.get("Cargo.toml")!, /\[package\]\s+name = "flight-ops"/);
   assert.match(contents.get("Cargo.toml")!, /\[workspace\]/);
   assert.ok(!contents.has("build.rs"));
@@ -55,13 +71,17 @@ it("generates a shared dictionary and a root sequence package, cleaning up even 
   assert.deepEqual(readdirSync("/scratch"), []);
 });
 
-it("builds the returned MathDeployment workspace offline, then runs good and failing builds together", async (t) => {
+it("checks and builds the returned MathDeployment workspace offline, then runs good and failing builds together", async (t) => {
   const pool = await LeasePool.open({ parent: "/scratch", first: 20000, count: 2 });
-  const init = await runInitJob(pool, initRequest(), AbortSignal.timeout(60_000));
-  assert.equal(init.code, 0, init.stderr);
-  assert.deepEqual(init.cleanup, { released: true });
+  const init = await postInit(pool, initRequest());
+  assert.equal(init.status, 200, JSON.stringify(init.body));
   // Init's lease is gone. Each build gets only the files the Action would receive.
-  const input = init.stdout;
+  const input = JSON.stringify(init.body);
+
+  // Check the workspace is valid and can build, then run two builds in parallel to sample the container's resource peaks.
+  const check = await runJob(pool, "build", ["check"], { script, signal: AbortSignal.timeout(300_000), input });
+  assert.equal(check.code, 0, check.stdout.toString() + check.stderr);
+  assert.deepEqual(check.cleanup, { released: true });
 
   async function builds(...modes: ("good" | "break")[]) {
     // Sample the whole container, including compiler children and tmpfs. Short peaks may be missed.

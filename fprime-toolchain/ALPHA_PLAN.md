@@ -8,7 +8,7 @@ each reviewed in 10–30 minutes. Each commit leaves the build and tests green.
 decisions or findings, and set "Next up". It is the hand-off between work sessions. This file is for the
 alpha branches only; remove it before anything merges to `develop`.
 
-**Next up:** 2.21. 2.20 built, pending review. D15 (2026-12-16) gives
+**Next up:** 2.22a. 2.21 built, pending review (2.20 too). D15 (2026-12-16) gives
 Node `DAC_OVERRIDE` and `FOWNER`: it cleans job scratch itself, with no cleanup helper, and spawns in the job
 directory, so the launcher's `--cwd` (2.10a) is gone.
 D13 puts the build workflow in Python. D14 uses a standard-library Python launcher and
@@ -749,7 +749,7 @@ D13 proposes the worker pipe contract.
 
 ### Init, Build and diagnostics
 
-- [ ] **2.20. Generate the default Cargo workspace in scratch** (20–30 min)
+- [x] **2.20. Generate the default Cargo workspace in scratch** (20–30 min)
 
   The root is both a Cargo workspace and the first sequence package. Add a sequence
   with just `src/bin/<name>.rs`. Nested packages are optional.
@@ -769,19 +769,42 @@ D13 proposes the worker pipe contract.
         and a second auto-discovered bin with `restrict`. Keep the last good wasm on failure.
         The HTTP route and result checks follow in 2.21.
 
-- [ ] **2.21. Connect `POST /init` to the generator** (15–20 min)
+- [x] **2.21. Connect `POST /init` to the generator** (15–20 min; built 2026-12-21, pending review)
 
   A client should be able to request a buildable project without giving the service a
   workspace location. The Init Action checks the destination and writes the files.
 
-  - [ ] Before enabling either route, review D14. Decide who may request work and enforce
+  - [x] Before enabling either route, review D14. Decide who may request work and enforce
         that policy on both routes. Keep credentials out of jobs.
-  - [ ] Open `LeasePool` in `main.ts` with `/scratch` and the configured uid range and size
+        Decided 2026-12-21: accept local callers. No token; any process on the toolchain network,
+        a running job included, may call `/init` and `/build` (D14 row, `AppOptions` comment). Init reads
+        no workspace, so a job calling it costs only a lease and CPU. 2.26 owns the Build consequence:
+        a job can name any `workspaceLocation` and get its wasm back.
+  - [x] Open `LeasePool` in `main.ts` with `/scratch` and the configured uid range and size
         (2.9). Connect 2.5–2.6 to 2.20, including generated path validation. Generate in
         scratch without reading a workspace.
-  - [ ] Send a real MathDeployment request to the image. Write the returned files to an
+        `FPRIME_JOB_UID_FIRST` (20000) and `FPRIME_JOB_SLOTS` (8), set in the overlay from `.env`;
+        `LeasePool.open` rejects a bad pool, so the service fails to start. `initRoute` in `init.ts`
+        gives the job its own 2-minute deadline (2.11a's note) inside the route's 15 and answers 504
+        `TIMEOUT` for it. `initResult` turns the job into the response: a nonzero exit or any `stopped`
+        is 422 `INIT_FAILED`, with the message only when stderr's last line is `fprime-project-init`'s
+        own fixed one (tool output can quote the dictionary). Then stdout must be exactly
+        `{ files: [{ path, content }] }`, at most 64, unique, string content, every segment the
+        generator's name rule, not reserved, nothing under `target/`; else 500 `INIT_FAILED`. A
+        quarantined lease is logged and the files still returned. `Failed(status, body)` in
+        `payloads.ts` carries a job failure to `server.ts`'s error handler; 2.26 reuses it.
+  - [x] Send a real MathDeployment request to the image. Write the returned files to an
         empty directory and run `cargo check --workspace --offline --locked` there.
         Check the starter's import and profile. A failure must return no partial file list.
+        `smoke.ts` now posts over real HTTP (`fetch`; the image has no supertest) through
+        `createApp({ init: initRoute })`: an invalid dictionary answers exactly 422
+        `{ error, message }`, scratch empty; the good response's files keep 2.20's checks, then a
+        separate lease writes them (`build.py check`) and runs the `cargo check`, then 2.20's builds.
+        `./smoke-test` 11 pass. By hand in the image, `node src/main.ts` opens the pool and answers
+        `/init` 200 with 17 files and a reserved crate name 400. `test/init.test.ts` (4 tests): exact
+        files; failures on exit, stop and over-limit with no `files` key and stderr kept out; 20 bad
+        stdouts; the route's status and body. Removing the target, duplicate, stopped, count or
+        reserved check each fails it. `npm test` 59 pass.
 
 - [ ] **2.22a. Build and verify the selected sequence in Python** (20–25 min)
 
@@ -1209,7 +1232,7 @@ test each new entry point in its own commit. Use the Actions API version from 2.
 | D12 | Ship the alpha with one Action worker (`ACTION_MAX_WORKER_NUM` 1). Build the toolchain service and F Prime Actions for concurrency anyway, and test them with at least 2 workers. Multi-worker Actions in general need attention outside the F Prime work. | Decided 2026-12-15 |
 | D13 | Node supervises one sandboxed `fprime-project-build` worker per Build. Python owns Git through verification. | Agreed 2026-12-16. Pipe details proposed below. |
 | D15 | Give the Node supervisor `DAC_OVERRIDE` and `FOWNER` so it cleans up job scratch directly and spawns in the job directory. No cleanup helper, no launcher `--cwd`. Trade-off: no defense against bugs in trusted supervisor code touching job files; workspace and image stay read-only, jobs keep zero capabilities and distinct uids. | Decided 2026-12-16 (2.11b) |
-| D14 | Use a Python launcher. Retain Docker's default seccomp and defer an additional per-job filter for deployments accepting the access described below. | Accepted 2026-12-16: jobs may keep IP sockets and local reachability (2.8a). Host access closed with an isolated gateway. |
+| D14 | Use a Python launcher. Retain Docker's default seccomp and defer an additional per-job filter for deployments accepting the access described below. | Accepted 2026-12-16: jobs may keep IP sockets and local reachability (2.8a). Host access closed with an isolated gateway. 2026-12-21 (2.21): no caller authentication; any process on the toolchain network, running jobs included, may request Init and Build. 2.26 must keep Build safe under that (a job can name any workspace). |
 | D16 | Init makes the SeqDev workspace root both a Cargo workspace and a sequence package. Optional nested packages share the same dictionary crate and can share helpers. Keep Cargo bin discovery per package and select by `sequencePath`. | Agreed for alpha. See [the layout](#shared-dictionary-and-sequence-packages-d16) and F19. |
 
 ## Findings

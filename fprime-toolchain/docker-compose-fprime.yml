@@ -25,6 +25,10 @@ services:
     cap_drop: [ALL]
     cap_add: [SETUID, SETGID, CHOWN, KILL, DAC_OVERRIDE, FOWNER]
     volumes: ["workspace_file_store:/ws:ro"]
+    # Job uids FPRIME_JOB_UID_FIRST … +FPRIME_JOB_SLOTS-1, one per concurrent Init or Build; more answer 503 BUSY.
+    environment:
+      FPRIME_JOB_UID_FIRST: ${FPRIME_JOB_UID_FIRST:-20000}
+      FPRIME_JOB_SLOTS: ${FPRIME_JOB_SLOTS:-8}
     # Disable IPC namespace (/dev/shm), this would otherwise be an uncontrolled directory that user scripts could write to
     ipc: none
     # exec: build scripts, proc-macro hosts and the project's .cargo/wasm-link run from scratch.

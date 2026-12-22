@@ -1,5 +1,6 @@
 """Stands in for a misbehaving or well-behaved worker in test/supervise.test.ts and test/cleanup.test.ts.
 
+    worker.py build INPUT OUTPUT EXIT  checks stdin, leaves scratch, then replies or waits for cancellation
     worker.py echo           copies stdin to stdout
     worker.py noisy N        N bytes of logs to stderr around one result line on stdout, then exit 0
     worker.py flood          writes to stdout forever
@@ -26,6 +27,14 @@ FILES = ('scratch', 'target/dependency', 'out/sequence.wasm')
 mode = sys.argv[1]
 if mode == 'echo':
     sys.stdout.buffer.write(sys.stdin.buffer.read())
+elif mode == 'build':
+    expected, output, status = sys.argv[2:]
+    assert json.load(sys.stdin) == json.loads(expected)
+    os.mkdir('source')
+    print(output, end='', flush=True)
+    if status == 'wait':
+        signal.pause()
+    sys.exit(int(status))
 elif mode == 'noisy':
     n = int(sys.argv[2])
     sys.stderr.write('x' * (n // 2))

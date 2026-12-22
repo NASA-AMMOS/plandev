@@ -96,7 +96,15 @@ export function superviseJob(
     signal,
     limits = OUTPUT_LIMITS,
     graceMs = GRACE_MS,
-  }: { input?: string | Buffer; signal?: AbortSignal; limits?: typeof OUTPUT_LIMITS; graceMs?: number } = {},
+    stdoutPrefix,
+  }: {
+    input?: string | Buffer;
+    signal?: AbortSignal;
+    limits?: typeof OUTPUT_LIMITS;
+    graceMs?: number;
+    /** Fill this small buffer as stdout arrives, so a deadline can report the build's pin. */
+    stdoutPrefix?: Buffer;
+  } = {},
 ): Promise<JobResult> {
   const pgid = child.pid!;
   const stdout: Buffer[] = [];
@@ -133,6 +141,7 @@ export function superviseJob(
 
   // Keep reading past both limits: a writer blocked on a full pipe would never exit.
   child.stdout.on("data", (chunk: Buffer) => {
+    if (stdoutPrefix && stdoutBytes < stdoutPrefix.length) chunk.copy(stdoutPrefix, stdoutBytes);
     const room = limits.stdout - stdoutBytes;
     if (room > 0) stdout.push(chunk.subarray(0, room));
     stdoutBytes += chunk.length;
@@ -185,14 +194,18 @@ export async function runJob(
   pool: LeasePool,
   entry: EntryPoint,
   args: readonly string[],
-  { script, ...options }: Parameters<typeof superviseJob>[1] & { script?: string } = {},
+  { script, spawn = spawnJob, ...options }: Parameters<typeof superviseJob>[1] & {
+    script?: string;
+    spawn?: typeof spawnJob; // Tests can run a fixture without changing uid.
+  } = {},
 ): Promise<JobResult & { cleanup: Cleanup }> {
   const lease = await pool.acquire();
   let result: JobResult;
   try {
-    result = await superviseJob(await spawnJob(lease, entry, args, { script }), options);
+    options.signal?.throwIfAborted();
+    result = await superviseJob(await spawn(lease, entry, args, { script }), options);
   } catch (e) {
-    // Only spawnJob rejects. The launcher may have started, so clean up all the same.
+    // The launcher may have started, so clean up all the same.
     await pool.cleanUp(lease);
     throw e;
   }

@@ -8,14 +8,14 @@ each reviewed in 10–30 minutes. Each commit leaves the build and tests green.
 decisions or findings, and set "Next up". It is the hand-off between work sessions. This file is for the
 alpha branches only; remove it before anything merges to `develop`.
 
-**Next up:** 2.26. Run `./fprime-toolchain/smoke-test --cache` in Compose to confirm the
-2.22c–2.25 build, cache and diagnostic checks. 2.20–2.25 built, pending review. D15 (2026-12-16) gives
+**Next up:** 2.27. Exercise both HTTP routes in the image. The current smoke test still
+runs Build directly through the runner. 2.20–2.26 built, pending review. D15 (2026-12-16) gives
 Node `DAC_OVERRIDE` and `FOWNER`: it cleans job scratch itself, with no cleanup helper, and spawns in the job
 directory, so the launcher's `--cwd` (2.10a) is gone.
 D13 puts the build workflow in Python. D14 uses a standard-library Python launcher and
 Docker's default seccomp profile for the alpha. The launcher language and the network policy
 are independent decisions.
-
+x
 ## Repositories and branches
 
 `feat/fprime-rust-alpha` is the integration branch in each repo. Each milestone gets a branch off it,
@@ -928,18 +928,25 @@ D13 proposes the worker pipe contract.
     outside the snapshot, keep the message without a file link. The smoke test breaks
     the shared helper and checks the nested build points to `dictionary/src/lib.rs`.
 
-- [ ] **2.26. Connect `POST /build` to the runner** (20–25 min)
+- [x] **2.26. Connect `POST /build` to the runner** (20–25 min)
 
   Each request should build one saved sequence and report which commit it used.
   Even a timeout should identify the commit if the worker already pinned it.
 
-  - [ ] Treat local callers as untrusted (D14). Connect 2.5–2.6, workspace resolution,
+  - [x] Treat local callers as untrusted (D14). Connect 2.5–2.6, workspace resolution,
         one lease, one Python worker (2.10b), the 2.22b reader, diagnostics and cleanup.
-  - [ ] Return `BuildSuccess` with the recorded SHA or `errorBody()` on failure. Give 2.6's
+  - [x] Return `BuildSuccess` with the recorded SHA or `errorBody()` on failure. Give 2.6's
         timeout handler the pin for a 504. Never reread `HEAD` or send a second response.
-  - [ ] Test the HTTP route with doubles for success, bad input, missing repo, mismatch,
+  - [x] Test the HTTP route with doubles for success, bad input, missing repo, mismatch,
         compile and verification failures, cancellation and timeouts before and after pinning.
         Check failures contain no wasm and every request cleans up its temporary tree.
+  - Build uses the existing 15-minute HTTP deadline. For a 504, read only the first
+    129 bytes of worker stdout (128-byte pin plus newline) with the same parser as
+    the final response. Cleanup may finish after the 504. The lease stays held until
+    cleanup succeeds or the id is quarantined.
+  - Route tests use a Python stand-in with real pipes and scratch directories. Under
+    D14, any local caller can request a build from any mounted workspace. The caller
+    receives the result and the toolchain never publishes it.
 
 - [ ] **2.27. Exercise both endpoints in the image** (20–30 min)
 

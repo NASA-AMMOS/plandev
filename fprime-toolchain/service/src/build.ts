@@ -1,8 +1,10 @@
-import type { JobResult } from "./job.ts";
-import type { Cleanup } from "./lease.ts";
+import { type JobResult, runJob, type spawnJob } from "./job.ts";
+import type { Cleanup, LeasePool } from "./lease.ts";
 import {
   boundDiagnostics, type BuildSuccess, type Diagnostic, type ErrorCode, errorBody, Failed, LIMITS, tail,
 } from "./payloads.ts";
+import type { JsonHandler } from "./server.ts";
+import { buildJobInput } from "./workspace.ts";
 
 // Match fprime-project-build. Both records together fit superviseJob's 16 MiB stdout limit.
 const WASM_BYTES = 8 * 1024 * 1024;
@@ -16,7 +18,36 @@ const AFTER_PIN = [
   "BUILD_FAILED", "VERIFY_FAILED", "INTERNAL",
 ] as const;
 
-type Invalid = (message: string) => Failed;
+type Invalid = (message: string) => Error;
+
+/** POST /build. Only the server chooses the workspace mount and the worker. */
+export function buildRoute(
+  pool: LeasePool,
+  { root, spawn }: { root?: string; spawn?: typeof spawnJob } = {},
+): JsonHandler {
+  return async (body, signal, progress) => {
+    const input = await buildJobInput(body, root);
+    // The shared HTTP limit accommodates Init dictionaries. Build's worker reads at most 64 KiB.
+    if (Buffer.byteLength(input) > 64 * 1024) {
+      throw new Failed(413, errorBody("INVALID_REQUEST", "build input exceeds 64 KiB"));
+    }
+    signal.throwIfAborted();
+
+    // The HTTP deadline can fire during compilation or cleanup. Only then do we need
+    // to read the pin before runJob returns. Allow one extra byte for the newline.
+    const stdoutPrefix = Buffer.alloc(PIN_LINE_BYTES + 1);
+    progress.getCommit = () => {
+      try {
+        return readFirst(stdoutPrefix, Error).pin;
+      } catch {
+        return undefined; // A malformed pin must never break the timeout response.
+      }
+    };
+    const result = await runJob(pool, "build", [], { input, signal, stdoutPrefix, spawn });
+    if (!result.cleanup.released) console.error(result.cleanup.reason);
+    return buildResult(result);
+  };
+}
 
 /** Never forward a JSON parser error: it can quote the worker's output. */
 function readRecord(line: Buffer, maxBytes: number, invalid: Invalid): Record<string, unknown> {
@@ -135,15 +166,8 @@ function renderLogLine(line: string, diagnostics: Diagnostic[]): string {
   return line;
 }
 
-/** D13: runJob has joined the stdout chunks and finished cleanup. Keep the first complete pin
- * even when the worker was stopped or the rest of stdout is unusable. Only stderr supplies logs. */
-export function buildResult(job: JobResult & { cleanup: Cleanup }): BuildSuccess {
-  const { stdout, code, signal, stopped, cleanup } = job;
-  const { log: text, diagnostics } = buildLog(job.stderr);
-  const log = text + (job.stderrTruncated ? "\n[… log truncated]" : "");
-  let commit: string | undefined;
-  const invalid = (message: string) => new Failed(500, errorBody("INTERNAL", message, { commit, log, diagnostics }));
-
+function readFirst(stdout: Buffer, invalid: Invalid) {
+  let pin: string | undefined;
   // A failure before pinning is a single error record. All other responses start with a pin.
   const end = stdout.indexOf("\n");
   const single = end === stdout.length - 1;
@@ -154,9 +178,21 @@ export function buildResult(job: JobResult & { cleanup: Cleanup }): BuildSuccess
     if (typeof first.commit !== "string" || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(first.commit)) {
       throw invalid("worker returned an invalid commit hash");
     }
-    commit = first.commit;
+    pin = first.commit;
   }
+  return { first, end, single, pin };
+}
 
+/** D13: runJob has joined the stdout chunks and finished cleanup. Keep the first complete pin
+ * even when the worker was stopped or the rest of stdout is unusable. Only stderr supplies logs. */
+export function buildResult(job: JobResult & { cleanup: Cleanup }): BuildSuccess {
+  const { stdout, code, signal, stopped, cleanup } = job;
+  const { log: text, diagnostics } = buildLog(job.stderr);
+  const log = text + (job.stderrTruncated ? "\n[… log truncated]" : "");
+  let commit: string | undefined;
+  const invalid = (message: string) => new Failed(500, errorBody("INTERNAL", message, { commit, log, diagnostics }));
+  const { first, end, single, pin } = readFirst(stdout, invalid);
+  commit = pin;
   if (!cleanup.released) throw invalid("build cleanup failed");
   if (stopped) throw invalid(`build stopped: ${stopped}`);
   if (signal) throw invalid(`worker terminated by ${signal}`);

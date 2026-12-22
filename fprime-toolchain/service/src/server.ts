@@ -7,7 +7,8 @@ import { WorkspaceNotFound } from "./workspace.ts";
  * A JSON route's work. `signal` aborts when the deadline passes or the client disconnects; the handler
  * passes it on to whatever it starts (the subprocess runner, 2.11a). Throw `InvalidRequest` for a bad body.
  */
-export type JsonHandler = (body: unknown, signal: AbortSignal) => Promise<object>;
+export type JsonHandler = (body: unknown, signal: AbortSignal, progress: RequestProgress) => Promise<object>;
+type RequestProgress = { getCommit?: () => string | undefined };
 
 export type AppOptions = {
   /**
@@ -37,8 +38,10 @@ export function createApp(options: AppOptions = {}): express.Express {
     deadline(deadlineMs),
     readJson,
     async (req: express.Request, res: express.Response) => {
-      const body = await handler(req.body, res.locals.signal as AbortSignal);
-      if (!res.headersSent) res.json(body);
+      const signal: AbortSignal = res.locals.signal;
+      if (signal.aborted) return;
+      const body = await handler(req.body, signal, res.locals.progress);
+      if (!signal.aborted && !res.headersSent) res.json(body);
     },
   ];
 
@@ -54,7 +57,7 @@ export function createApp(options: AppOptions = {}): express.Express {
   });
   app.use(((err, _req, res, _next) => {
     // Timed out, or the client is gone: the response is already settled.
-    if (res.headersSent) return;
+    if (res.headersSent || res.destroyed) return;
     const [status, body] = toErrorResponse(err);
     res.status(status).json(body);
   }) satisfies express.ErrorRequestHandler);
@@ -68,6 +71,8 @@ function deadline(ms: number): express.RequestHandler {
     // Node's request has no abort signal, and Express passes nothing between the steps of a route except
     // req and res. res.locals is Express's per-request slot for that, so the handler reads it from there.
     res.locals.signal = controller.signal;
+    const progress: RequestProgress = {};
+    res.locals.progress = progress;
     const timer = setTimeout(() => {
       if (res.writableFinished || res.destroyed) return;
       controller.abort(new Error("request deadline passed"));
@@ -78,7 +83,8 @@ function deadline(ms: number): express.RequestHandler {
         return;
       }
       // Close the connection too, so a client still uploading stops.
-      res.status(504).set("Connection", "close").json(errorBody("TIMEOUT", `no response within ${ms} ms`));
+      const commit = progress.getCommit?.();
+      res.status(504).set("Connection", "close").json(errorBody("TIMEOUT", `no response within ${ms} ms`, { commit }));
     }, ms);
     // The response closing before it finished means the client went away. (The request's own "close"
     // fires as soon as its body is read, so it cannot tell.)

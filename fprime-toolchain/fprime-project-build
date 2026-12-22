@@ -292,7 +292,10 @@ def build_and_verify(project: Path, sequence: str, source: Path, job_target: Pat
                        f"Requested '{requested}', but Cargo maps the '{sequence}' binary to {location}. "
                        f"Check [[bin]] in '{manifest_path}'.")
 
-    build = ['fprime-wasm', 'build', '--', '--package', package['name'], '--bin', sequence, '--locked']
+    # Cargo emits JSON on stdout. Stream it alongside wrapper and verifier text on stderr.
+    # Node bounds the log. Only the pin and final result belong on this worker's stdout.
+    build = ['fprime-wasm', 'build', '--', '--package', package['name'], '--bin', sequence,
+             '--locked', '--message-format=json']
     if subprocess.run(build, cwd=project, stdout=sys.stderr).returncode:
         raise JobError('BUILD_FAILED', 'Sequence build failed')
 

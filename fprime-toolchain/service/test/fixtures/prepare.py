@@ -103,7 +103,10 @@ for project, command in ((repo, 'CMD_NO_OP()'), (nested, 'CMD_NO_OP_STRING("comm
     (project / 'src/bin/startup.rs').write_text(starter.replace(
         'set_fail_mode(FailMode::Checked);',
         f'set_fail_mode(FailMode::Checked);\n    prepare();\n    CdhCore.cmdDisp.{command};'))
-(repo / 'src/bin/broken.rs').write_text('compile_error!("intentional smoke failure");\n')
+# Exercise a real warning and one intentional error in otherwise valid no_std sequences.
+warning = nested / 'src/bin/startup.rs'
+warning.write_text(warning.read_text().replace('use mission::*;', 'use mission::*;\nuse core::mem;'))
+(repo / 'src/bin/broken.rs').write_text(starter + '\ncore::compile_error!("intentional smoke failure");\n')
 run('cargo', 'generate-lockfile', '--offline')
 
 # Cache tests must distinguish revisions even when Git timestamps are identical.

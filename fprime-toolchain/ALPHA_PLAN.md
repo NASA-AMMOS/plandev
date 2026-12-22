@@ -8,8 +8,8 @@ each reviewed in 10–30 minutes. Each commit leaves the build and tests green.
 decisions or findings, and set "Next up". It is the hand-off between work sessions. This file is for the
 alpha branches only; remove it before anything merges to `develop`.
 
-**Next up:** 2.24. Run `./fprime-toolchain/smoke-test --cache` in Compose to confirm the
-2.22c failures and 2.23 dependency reuse. 2.20–2.23 built, pending review. D15 (2026-12-16) gives
+**Next up:** 2.25. Run `./fprime-toolchain/smoke-test --cache` in Compose to confirm the
+2.22c–2.24 build, cache and log checks. 2.20–2.24 built, pending review. D15 (2026-12-16) gives
 Node `DAC_OVERRIDE` and `FOWNER`: it cleans job scratch itself, with no cleanup helper, and spawns in the job
 directory, so the launcher's `--cwd` (2.10a) is gone.
 D13 puts the build workflow in Python. D14 uses a standard-library Python launcher and
@@ -896,16 +896,20 @@ D13 proposes the worker pipe contract.
     76–213 ms and 96 MiB. Jobs took 0.8–1.3 s seeded and 7.6–10.7 s cold. Confirm in the image
     before using these figures for sizing. Timings are informational.
 
-- [ ] **2.24. Capture Cargo messages from the same build** (`fprime-project-build`, 15–20 min)
+- [x] **2.24. Capture Cargo messages from the same build** (`fprime-project-build`, 15–20 min)
 
   Get diagnostics from the compilation that produced the result, without running a
   second build or check.
 
-  - [ ] Pass `--message-format=json` through `fprime-wasm build --`. Stream tool
+  - [x] Pass `--message-format=json` through `fprime-wasm build --`. Stream tool
         output and verification failures to stderr. Reserve stdout for D13. Keep human-readable
         logs bounded without buffering the full compiler output.
-  - [ ] Save small fixtures from a real warning, compile error and verification failure.
+  - [x] Save small fixtures from a real warning, compile error and verification failure.
         Include wrapper text mixed with JSON and one line split across chunks.
+  - The worker forwards Cargo JSON and plain tool text directly to stderr. Node keeps
+    the first 1 MiB, renders compiler messages for the log and drops Cargo bookkeeping.
+    In 2.25, extend `buildLog` to collect diagnostics in the same pass. The nested warning
+    in `service/test/fixtures/cargo` already has a workspace-relative span.
 
 - [ ] **2.25. Translate compiler diagnostics for SeqDev** (`service/`, 15–25 min)
 

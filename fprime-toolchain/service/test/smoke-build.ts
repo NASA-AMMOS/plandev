@@ -28,12 +28,17 @@ it("builds the requested Git snapshot and preserves its commit on failure", asyn
   async function build(
     request: BuildRequest,
     expected: Buffer | ErrorCode,
-    { log, message }: { log?: RegExp; message?: string } = {},
+    { log, message, diagnostic }: { log?: RegExp; message?: string; diagnostic?: string } = {},
   ) {
     const expectedCommit = readFileSync(`/ws/expected/${request.workspaceLocation}.commit`, "utf8").trim();
     const input = await buildJobInput(request);
     const result = await runJob(pool, "build", [], { input, signal: AbortSignal.timeout(300_000) });
     assert.deepEqual(result.cleanup, { released: true });
+    if (diagnostic) {
+      const messages = result.stderr.split("\n").filter((line) => line.startsWith("{"))
+        .map((line) => JSON.parse(line)).filter((record) => record.reason === "compiler-message");
+      assert.ok(messages.some((record) => record.message.message === diagnostic), result.stderr);
+    }
     if (typeof expected === "string") {
       assert.throws(() => buildResult(result), (e) => {
         assert.ok(e instanceof Failed);
@@ -48,6 +53,7 @@ it("builds the requested Git snapshot and preserves its commit on failure", asyn
       assert.equal(result.code, 0, result.stderr);
       const built = buildResult(result);
       assert.equal(built.commit, expectedCommit);
+      if (log) assert.match(built.log, log);
       assert.deepEqual(Buffer.from(built.wasmBase64, "base64"), expected);
     }
   }
@@ -78,8 +84,10 @@ it("builds the requested Git snapshot and preserves its commit on failure", asyn
 
   await measure([rootRequest, expectedRootBinaryBytes]);
   await measure(
-    [nestedRequest, expectedNestedBinaryBytes],
-    [{ ...rootRequest, sequencePath: "src/bin/broken.rs" }, "BUILD_FAILED", { log: /intentional smoke failure/ }],
+    [nestedRequest, expectedNestedBinaryBytes, { diagnostic: "unused import: `core::mem`", log: /warning: unused import/ }],
+    [{ ...rootRequest, sequencePath: "src/bin/broken.rs" }, "BUILD_FAILED", {
+      diagnostic: "intentional smoke failure", log: /error: intentional smoke failure/,
+    }],
   );
   assert.match(readFileSync("/ws/flight/src/bin/startup.rs", "utf8"), /uncommitted change/);
 

@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import { buildResult } from "../src/build.ts";
 import { superviseJob } from "../src/job.ts";
@@ -59,6 +61,52 @@ describe("buildResult", () => {
     assert.equal(build.wasmBase64, wasmBase64);
     assert.ok(build.log.length < stderr.length && build.log.includes(failure));
     rejects(job("", { stderr: pin + success }), undefined);
+  });
+
+  // Excerpts from the real smoke builds, with unrelated Cargo dependency records omitted.
+  function fixture(name: string) {
+    return readFileSync(`${import.meta.dirname}/fixtures/cargo/${name}.stderr`, "utf8");
+  }
+
+  it("keeps plain text around malformed or oversized Cargo records", () => {
+    const stderr = 'before\n{"partial"\n{' + "x".repeat(LIMITS.log) + "\nafter";
+    assert.equal(buildResult(job(pin + success, { stderr })).log, 'before\n{"partial"\n[… oversized Cargo record]\nafter');
+  });
+
+  it("keeps a warning split across stderr chunks and returns the verified module", async () => {
+    const warning = fixture("warning");
+    const split = warning.indexOf("unused import");
+    assert.ok(split > 0);
+    // Queue the first half of the JSON line before sending the rest through the same pipe.
+    const child = spawn("sh", ["-c", 'cat >&2; printf "%s" "$1"', "replay", pin + success], { detached: true });
+    child.stdin.write(warning.slice(0, split));
+    await once(child.stderr, "readable");
+    let chunks = 0;
+    child.stderr.on("data", () => chunks++);
+    const result = await superviseJob(child, { input: warning.slice(split) });
+    assert.ok(chunks >= 2);
+    const built = buildResult({ ...result, cleanup: { released: true } });
+    assert.equal(built.wasmBase64, wasmBase64);
+    assert.match(built.log, /Running `cargo build/);
+    assert.match(built.log, /warning: unused import/);
+    assert.match(built.log, /The module fits/);
+    assert.doesNotMatch(built.log, /compiler-message|build-finished/);
+  });
+
+  it("keeps compiler and verifier errors readable, even when Cargo reported success", () => {
+    for (const [name, error, expected] of [
+      ["error", "BUILD_FAILED", /error: intentional smoke failure/],
+      ["verify", "VERIFY_FAILED", /guestMemorySize needs .*configured for 1/],
+    ] as const) {
+      const stdout = pin + JSON.stringify({ error, message: "failed" }) + "\n";
+      assert.throws(() => buildResult(job(stdout, { code: 1, stderr: fixture(name) })), (e) => {
+        assert.ok(e instanceof Failed);
+        assert.equal(e.body.error, error);
+        assert.match(e.body.log!, expected);
+        assert.doesNotMatch(e.body.log!, /compiler-message|build-finished/);
+        return true;
+      });
+    }
   });
 
   it("passes through worker errors before and after pinning", () => {

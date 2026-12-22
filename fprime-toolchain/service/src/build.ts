@@ -51,11 +51,43 @@ function readError(record: Record<string, unknown>, allowed: readonly ErrorCode[
   return { code, message };
 }
 
+/** Cargo JSON and plain tool output share stderr. Keep rustc's rendered text in the
+ * response log and leave the original records in JobResult for diagnostics (2.25). */
+function buildLog(stderr: string): string {
+  // superviseJob has already joined pipe chunks and capped stderr at 1 MiB.
+  const lines = stderr.split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    // Preserve the original line ending for plain text. Rendered messages supply their own.
+    const line = i === lines.length - 1 ? lines[i] : lines[i] + "\n";
+    lines[i] = renderLogLine(line);
+  }
+  return lines.join("");
+}
+
+function renderLogLine(line: string): string {
+  if (!line.startsWith("{")) return line;
+  if (line.length > LIMITS.log) return "[… oversized Cargo record]\n";
+  try {
+    const record = JSON.parse(line);
+    switch (record.reason) {
+      case "compiler-message":
+        return typeof record.message?.rendered === "string" ? record.message.rendered : line;
+      case "compiler-artifact":
+      case "build-script-executed":
+      case "build-finished":
+        return "";
+    }
+  } catch {
+    // Wrapper text or a truncated line. Logs never decide whether the build succeeded.
+  }
+  return line;
+}
+
 /** D13: runJob has joined the stdout chunks and finished cleanup. Keep the first complete pin
  * even when the worker was stopped or the rest of stdout is unusable. Only stderr supplies logs. */
 export function buildResult(job: JobResult & { cleanup: Cleanup }): BuildSuccess {
   const { stdout, code, signal, stopped, cleanup } = job;
-  const log = job.stderrTruncated ? job.stderr + "\n[… log truncated]" : job.stderr;
+  const log = buildLog(job.stderr) + (job.stderrTruncated ? "\n[… log truncated]" : "");
   let commit: string | undefined;
   const invalid = (message: string) => new Failed(500, errorBody("INTERNAL", message, { commit, log }));
 

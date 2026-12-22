@@ -5,7 +5,7 @@
   "scripts": {
     "build": "npm run build:clean; npm install; tsc --build; npx rollup -c rollup.config.js",
     "build:clean": "rm -rf ./build",
-    "test": "echo Dictionary parsing validated using Sequencing Server test suite"
+    "test": "NODE_OPTIONS=--experimental-vm-modules npx --no-install jest"
   },
   "keywords": [],
   "author": "",
@@ -18,5 +18,24 @@
     "@nasa-jpl/plandev-ampcs": "1.1.0",
     "@rollup/plugin-commonjs": "^26.0.1",
     "@rollup/plugin-node-resolve": "^15.2.3"
+  },
+  "jest": {
+    "transform": {
+      "^.+\\.tsx?$": [
+        "ts-jest",
+        {
+          "diagnostics": { "ignoreCodes": [] },
+          "useESM": true
+        }
+      ]
+    },
+    "testRegex": "src/.*\\.spec\\.ts$",
+    "testPathIgnorePatterns": ["/node_modules/", "/build/"],
+    "moduleFileExtensions": ["ts", "tsx", "js", "jsx", "json", "node"],
+    "extensionsToTreatAsEsm": [".ts"],
+    "moduleNameMapper": {
+      "^(\\.{1,2}/.*)\\.js$": "$1"
+    },
+    "transformIgnorePatterns": ["[/\\\\]node_modules[/\\\\].+\\.(js|jsx)$"]
   }
 }

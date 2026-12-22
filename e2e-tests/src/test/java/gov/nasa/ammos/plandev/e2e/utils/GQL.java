@@ -408,10 +408,21 @@ public enum GQL {
       }
     }"""),
   EXPAND_ALL_SEQ_TEMPLATES("""
-    mutation expandSeqTemplates($simulationDatasetId: Int!, $seqIds: [String!]!,  $force: Boolean) {
-      expandAllTemplates(simulationDatasetId: $simulationDatasetId, seqIds: $seqIds, force: $force) {
+    mutation expandSeqTemplates(
+      $simulationDatasetId: Int!,
+      $seqIds: [String!]!,
+      $force: Boolean,
+      $reason: String
+    ) {
+      expandAllTemplates(
+        simulationDatasetId: $simulationDatasetId,
+        seqIds: $seqIds,
+        force: $force,
+        reason: $reason
+      ) {
         expandedSequencesBySeqId
         success
+        id
       }
     }"""),
   EXTEND_EXTERNAL_DATASET("""
@@ -524,6 +535,31 @@ public enum GQL {
               dynamics
             }
           }
+        }
+      }
+    }"""),
+  GET_TEMPLATE_EXPANSION_REQUEST("""
+    query GetTemplateExpansionRequest($requestId: Int!) {
+      request: template_expansion_request_by_pk(id: $requestId) {
+        id
+        seq_ids
+        simulation_dataset_id
+        request_reason
+        force
+
+        requested_by
+        requested_at
+        constraint_request_id
+
+        success
+        reason
+        suppressed_warnings
+
+        results {
+          id
+          seq_id
+          simulation_dataset_id
+          expanded_template
         }
       }
     }"""),

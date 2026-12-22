@@ -7,6 +7,7 @@ import com.microsoft.playwright.TimeoutError;
 import com.microsoft.playwright.options.RequestOptions;
 import gov.nasa.ammos.plandev.e2e.types.*;
 import gov.nasa.ammos.plandev.e2e.types.sequencing.ExpandedTemplate;
+import gov.nasa.ammos.plandev.e2e.types.sequencing.TemplateExpansionRequest;
 import gov.nasa.ammos.plandev.e2e.types.workspaces.HasuraRequestFailure;
 import org.apache.commons.lang3.tuple.Pair;
 
@@ -1321,9 +1322,9 @@ public class HasuraRequests implements AutoCloseable {
   }
 
   /**
-   * Run sequence expansion.
+   * Run sequence expansion and return the request details.
    */
-  public void expandSequenceTemplates(
+  public TemplateExpansionRequest expandSequenceTemplates(
       final int simulationDatasetId,
       final Boolean force,
       String ...seqIds
@@ -1341,7 +1342,21 @@ public class HasuraRequests implements AutoCloseable {
       variables.add("force", force);
     }
 
-    makeRequest(GQL.EXPAND_ALL_SEQ_TEMPLATES, variables.build());
+    final var reqId = makeRequest(GQL.EXPAND_ALL_SEQ_TEMPLATES, variables.build())
+        .getJsonObject("expandAllTemplates")
+        .getInt("id");
+    return getTemplateExpansionRequest(reqId);
+  }
+
+  /**
+   * Lookup a template expansion request by id
+   */
+  public TemplateExpansionRequest getTemplateExpansionRequest(int requestId) throws IOException {
+    final var variables = Json.createObjectBuilder()
+                              .add("requestId", requestId)
+                              .build();
+    final var request = makeRequest(GQL.GET_TEMPLATE_EXPANSION_REQUEST, variables).getJsonObject("request");
+    return TemplateExpansionRequest.fromJSON(request);
   }
 
   /**

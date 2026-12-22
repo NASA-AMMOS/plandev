@@ -23,6 +23,7 @@ import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import javax.json.Json;
+import javax.json.JsonObject;
 import javax.json.JsonValue;
 import java.io.IOException;
 import java.util.Arrays;
@@ -34,7 +35,6 @@ import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-
 
 @Tag("sequencing")
 @Tag("constraints")
@@ -186,17 +186,23 @@ public class CommandExpansionConstraintsTests {
   }
 
   /**
-   * Expand a sequence and assert its successful.
+   * Expand a sequence and assert it was successful.
+   * @return Any warnings that were suppressed during the expansion run.
    */
-  private void expectSuccessfulExpansion(String seqId, SimulationResponse simDataset, Boolean force) throws IOException {
+  private List<JsonObject> expectSuccessfulExpansion(String seqId, SimulationResponse simDataset, Boolean force) {
     // Expansion does not throw
-    assertDoesNotThrow(() -> hasura.expandSequenceTemplates(simDataset.simDatasetId(), force, seqId));
+    final var expansionRequest = assertDoesNotThrow(() -> hasura.expandSequenceTemplates(simDataset.simDatasetId(), force, seqId));
 
     // There should be one expanded templates in the db now, as one sequence was expanded
+    assertEquals(1, expansionRequest.results().size());
+
     final var expectedExpandedTemplate = new ExpandedTemplate(seqId, simDataset.simDatasetId(), expectedExpansionResults(seqId, simDataset.simDatasetId(), planId));
-    final var actualExpandedTemplate = hasura.getExpandedTemplate(simDataset.simDatasetId(), seqId);
+    final var actualExpandedTemplate = expansionRequest.results().getFirst();
 
     assertEquals(expectedExpandedTemplate, actualExpandedTemplate);
+
+    // Return any suppressed warnings from the request
+    return expansionRequest.suppressedWarnings();
   }
 
   /**
@@ -365,13 +371,17 @@ public class CommandExpansionConstraintsTests {
     final var formattedError = ex.getActionError();
     assertEquals("INVALID_CONSTRAINTS_RUN", formattedError.getString("type"));
     assertEquals("sequencing_server", formattedError.getString("service"));
-    assertEquals(
-        "Cannot run expansion: there was 1 violation in the latest constraint run for simulation dataset %d."
-            .formatted(initialSimulation.simDatasetId())
-        + " (To skip constraint validation, use the 'force' flag.)",
-        formattedError.getString("message"));
-    // There is no attached data object
-    assertFalse(formattedError.containsKey("data"));
+    assertEquals("Unable to run template expansion: Preconditions failed. (To bypass precondition warnings, use the 'force' flag.)", formattedError.getString("message"));
+    // Check attached data object
+    assertTrue(formattedError.containsKey("data"));
+    final var warnings = formattedError.getJsonObject("data").getJsonArray("warnings").getValuesAs(JsonValue::asJsonObject);
+    assertEquals(1, warnings.size());
+    final var warning = warnings.getFirst();
+    assertEquals("There is 1 violation in the latest constraint run for simulation dataset %d."
+                     .formatted(initialSimulation.simDatasetId()),
+                 warning.getString("message"));
+    // The warning has no data attached
+    assertFalse(warning.containsKey("data"));
   }
 
   /**
@@ -391,7 +401,14 @@ public class CommandExpansionConstraintsTests {
         r -> r.result().isPresent() && !r.result().get().violations().isEmpty()));
 
     // Expansion should still succeed
-    expectSuccessfulExpansion(initialSimSeqId, initialSimulation, true);
+    final var results = expectSuccessfulExpansion(initialSimSeqId, initialSimulation, true);
+    assertEquals(1, results.size());
+    final var warning = results.getFirst();
+    assertEquals("INVALID_CONSTRAINTS_RUN", warning.getString("type"));
+    assertEquals("There is 1 violation in the latest constraint run for simulation dataset %d."
+                     .formatted(initialSimulation.simDatasetId()),
+                 warning.getString("message"));
+    assertFalse(warning.containsKey("data"));
   }
 
   /**
@@ -421,13 +438,17 @@ public class CommandExpansionConstraintsTests {
     final var formattedError = ex.getActionError();
     assertEquals("INVALID_CONSTRAINTS_RUN", formattedError.getString("type"));
     assertEquals("sequencing_server", formattedError.getString("service"));
-    assertEquals(
-        "Cannot run expansion: 1 constraint encountered errors in latest constraint run for simulation dataset %d."
-            .formatted(initialSimulation.simDatasetId())
-        + " (To skip constraint validation, use the 'force' flag.)",
-        formattedError.getString("message"));
-    // There is no attached data object
-    assertFalse(formattedError.containsKey("data"));
+    assertEquals("Unable to run template expansion: Preconditions failed. (To bypass precondition warnings, use the 'force' flag.)", formattedError.getString("message"));
+    // Check the attached data object
+    assertTrue(formattedError.containsKey("data"));
+    final var warnings = formattedError.getJsonObject("data").getJsonArray("warnings").getValuesAs(JsonValue::asJsonObject);
+    assertEquals(1, warnings.size());
+    final var warning = warnings.getFirst();
+    assertEquals("1 constraint encountered errors in latest constraint run for simulation dataset %d."
+                     .formatted(initialSimulation.simDatasetId()),
+                 warning.getString("message"));
+    // The warning has no data attached
+    assertFalse(warning.containsKey("data"));
   }
 
   /**
@@ -446,7 +467,14 @@ public class CommandExpansionConstraintsTests {
     assertTrue(constraintResults.stream().anyMatch(r -> !r.errors().isEmpty()));
 
     // Run expansion
-    expectSuccessfulExpansion(initialSimSeqId, initialSimulation, true);
+    final var results = expectSuccessfulExpansion(initialSimSeqId, initialSimulation, true);
+    assertEquals(1, results.size());
+    final var warning = results.getFirst();
+    assertEquals("INVALID_CONSTRAINTS_RUN", warning.getString("type"));
+    assertEquals("1 constraint encountered errors in latest constraint run for simulation dataset %d."
+                     .formatted(initialSimulation.simDatasetId()),
+                 warning.getString("message"));
+    assertFalse(warning.containsKey("data"));
   }
 
   /**
@@ -469,13 +497,17 @@ public class CommandExpansionConstraintsTests {
     final var formattedError = ex.getActionError();
     assertEquals("INVALID_CONSTRAINTS_RUN", formattedError.getString("type"));
     assertEquals("sequencing_server", formattedError.getString("service"));
-    assertEquals(
-        "Cannot run expansion: Constraints have not yet been checked against simulation dataset %d."
-            .formatted(initialSimulation.simDatasetId())
-        + " (To skip constraint validation, use the 'force' flag.)",
-        formattedError.getString("message"));
-    // There is no attached data object
-    assertFalse(formattedError.containsKey("data"));
+    assertEquals("Unable to run template expansion: Preconditions failed. (To bypass precondition warnings, use the 'force' flag.)", formattedError.getString("message"));
+    // Check attached data object
+    assertTrue(formattedError.containsKey("data"));
+    final var warnings = formattedError.getJsonObject("data").getJsonArray("warnings").getValuesAs(JsonValue::asJsonObject);
+    assertEquals(1, warnings.size());
+    final var warning = warnings.getFirst();
+    assertEquals("Constraints have not yet been checked against simulation dataset %d."
+                     .formatted(initialSimulation.simDatasetId()),
+                 warning.getString("message"));
+    // The warning has no data attached
+    assertFalse(warning.containsKey("data"));
   }
 
   /**
@@ -485,8 +517,15 @@ public class CommandExpansionConstraintsTests {
    */
   @DisplayName("no constraints checked doesn't block expansion when force = true")
   @Test
-  void noConstraintsForceOn() throws IOException {
-    expectSuccessfulExpansion(initialSimSeqId, initialSimulation, true);
+  void noConstraintsForceOn() {
+    final var results = expectSuccessfulExpansion(initialSimSeqId, initialSimulation, true);
+    assertEquals(1, results.size());
+    final var warning = results.getFirst();
+    assertEquals("INVALID_CONSTRAINTS_RUN", warning.getString("type"));
+    assertEquals("Constraints have not yet been checked against simulation dataset %d."
+                     .formatted(initialSimulation.simDatasetId()),
+                 warning.getString("message"));
+    assertFalse(warning.containsKey("data"));
   }
 
   /**
@@ -499,9 +538,9 @@ public class CommandExpansionConstraintsTests {
   @ValueSource(booleans = {true, false})
   void validConstraintsSuccess(Boolean force) throws IOException {
     // Check constraints
-    final var results = hasura.checkConstraintsJustResults(planId);
+    final var constraintResults = hasura.checkConstraintsJustResults(planId);
     // Assert that the results are successful (no violations and no errors)
-    for(final var res : results) {
+    for(final var res : constraintResults) {
       assertTrue(res.success());
       assertTrue(res.errors().isEmpty());
       assertTrue(res.result().isPresent());
@@ -509,7 +548,8 @@ public class CommandExpansionConstraintsTests {
     }
 
     // Expand the sequence
-    expectSuccessfulExpansion(initialSimSeqId, initialSimulation, force);
+    final var results = expectSuccessfulExpansion(initialSimSeqId, initialSimulation, force);
+    assertTrue(results.isEmpty());
   }
 
   /**
@@ -577,7 +617,7 @@ public class CommandExpansionConstraintsTests {
      * All failures will have the same error regarding uncheck constraints.
      * These failures will also all only occur when using the "current" sim dataset
      *
-     * @return the Data object within the FormattedError, so that tests can examine it further as needed
+     * @return the unchecked constraints inside the FormattedError, so that tests can examine it further as needed
      */
     private List<UncheckedConstraint> expectFailedExpansion(Boolean force) {
       final var ex = hasura.expandFailingSequenceTemplates(
@@ -589,17 +629,50 @@ public class CommandExpansionConstraintsTests {
       final var formattedError = ex.getActionError();
       assertEquals("INVALID_CONSTRAINTS_RUN", formattedError.getString("type"));
       assertEquals("sequencing_server", formattedError.getString("service"));
-      assertEquals(
-          "Cannot run expansion: 1 constraint has not been checked. (To skip constraint validation, use the 'force' flag.)",
-          formattedError.getString("message"));
+      assertEquals("Unable to run template expansion: Preconditions failed. (To bypass precondition warnings, use the 'force' flag.)", formattedError.getString("message"));
 
       // Check attached data object
       assertTrue(formattedError.containsKey("data"));
       final var feData = formattedError.getJsonObject("data");
       assertEquals(1, feData.size());
-      assertTrue(feData.containsKey("uncheckedConstraints"));
+
+      // Get the list of warnings in the data object
+      assertTrue(feData.containsKey("warnings"));
+      final var warnings = feData.getJsonArray("warnings");
+
+      // Assert that the only warning is the uncheckedCnstraints
+      assertEquals(1, warnings.size());
+      final var constraintWarning = warnings.getFirst().asJsonObject();
+      assertEquals("INVALID_CONSTRAINTS_RUN", constraintWarning.getString("type"));
+      assertTrue(constraintWarning.getString("message").endsWith("has not been checked."));
+
       // Return the list of the unchecked constraints so that tests can inspect them
-      return feData.getJsonArray("uncheckedConstraints").getValuesAs(UncheckedConstraint::fromJSON);
+      return constraintWarning
+          .getJsonObject("data")
+          .getJsonArray("uncheckedConstraints")
+          .getValuesAs(UncheckedConstraint::fromJSON);
+    }
+
+    /**
+     * All successes in this class will have an unchecked constraints warning.
+     * These warnings will only occur when using the "current" sim dataset.
+     *
+     * @return the unchecked constraints in the warning, so tests can examine them further
+     */
+    private List<UncheckedConstraint> expectSuccessExpansion(boolean force) {
+      final var results = expectSuccessfulExpansion(currentSeqId, currentSimulation, force);
+      assertEquals(1, results.size());
+
+      final var warning = results.getFirst();
+      assertEquals("INVALID_CONSTRAINTS_RUN", warning.getString("type"));
+      assertEquals("1 constraint has not been checked.", warning.getString("message"));
+      assertTrue(warning.containsKey("data"));
+
+      // Return the list of the unchecked constraints so that tests can inspect them
+      return warning
+          .getJsonObject("data")
+          .getJsonArray("uncheckedConstraints")
+          .getValuesAs(UncheckedConstraint::fromJSON);
     }
 
     /**
@@ -614,14 +687,15 @@ public class CommandExpansionConstraintsTests {
       // Enable the disabled constraint
       hasura.updatePlanConstraintSpecEnabled(errorConstraintInvocationId, true);
 
+      final List<UncheckedConstraint> uncheckedConstraints;
       if (force != null && force) {
-        expectSuccessfulExpansion(currentSeqId, currentSimulation, force);
+        uncheckedConstraints = expectSuccessExpansion(force);
       } else {
-        final var uncheckConstraints = expectFailedExpansion(force);
-        assertEquals(1, uncheckConstraints.size());
-        final var expected = new UncheckedConstraint(errorConstraintInvocationId, 0);
-        assertEquals(expected, uncheckConstraints.getFirst());
+        uncheckedConstraints = expectFailedExpansion(force);
       }
+      assertEquals(1, uncheckedConstraints.size());
+      final var expected = new UncheckedConstraint(errorConstraintInvocationId, 0);
+      assertEquals(expected, uncheckedConstraints.getFirst());
     }
 
     /**
@@ -634,7 +708,8 @@ public class CommandExpansionConstraintsTests {
     @ValueSource(booleans = {false, true})
     void constraintEnabledHistoricalSim(Boolean force) throws IOException {
       hasura.updatePlanConstraintSpecEnabled(errorConstraintInvocationId, true);
-      expectSuccessfulExpansion(initialSimSeqId, initialSimulation, force);
+      final var results = expectSuccessfulExpansion(initialSimSeqId, initialSimulation, force);
+      assertTrue(results.isEmpty());
     }
 
     /**
@@ -649,14 +724,15 @@ public class CommandExpansionConstraintsTests {
       // Add a new invocation of a constraint
       final var newConstraintId = hasura.insertPlanConstraint(planId, goodConstraintInvocationId.id());
 
+      final List<UncheckedConstraint> uncheckedConstraints;
       if (force != null && force) {
-        expectSuccessfulExpansion(currentSeqId, currentSimulation, force);
+        uncheckedConstraints = expectSuccessExpansion(force);
       } else {
-        final var uncheckConstraints = expectFailedExpansion(force);
-        assertEquals(1, uncheckConstraints.size());
-        final var expected = new UncheckedConstraint(newConstraintId, 0);
-        assertEquals(expected, uncheckConstraints.getFirst());
+        uncheckedConstraints = expectFailedExpansion(force);
       }
+      assertEquals(1, uncheckedConstraints.size());
+      final var expected = new UncheckedConstraint(newConstraintId, 0);
+      assertEquals(expected, uncheckedConstraints.getFirst());
     }
 
     /**
@@ -670,7 +746,8 @@ public class CommandExpansionConstraintsTests {
     void constraintAddedHistoricalSim(Boolean force) throws IOException {
       // Add a new invocation of a constraint
       hasura.insertPlanConstraint(planId, goodConstraintInvocationId.id());
-      expectSuccessfulExpansion(initialSimSeqId, initialSimulation, force);
+      final var results = expectSuccessfulExpansion(initialSimSeqId, initialSimulation, force);
+      assertTrue(results.isEmpty());
     }
 
     /**
@@ -684,14 +761,15 @@ public class CommandExpansionConstraintsTests {
     void constraintVersionChangedCurrentSim(Boolean force) throws IOException {
       hasura.updatePlanConstraintSpecVersion(multiversionedConstraintInvocationId, 0);
 
+      final List<UncheckedConstraint> uncheckedConstraints;
       if (force != null && force) {
-        expectSuccessfulExpansion(currentSeqId, currentSimulation, force);
+        uncheckedConstraints = expectSuccessExpansion(force);
       } else {
-        final var uncheckConstraints = expectFailedExpansion(force);
-        assertEquals(1, uncheckConstraints.size());
-        final var expected = new UncheckedConstraint(multiversionedConstraintInvocationId, 0);
-        assertEquals(expected, uncheckConstraints.getFirst());
+        uncheckedConstraints = expectFailedExpansion(force);
       }
+      assertEquals(1, uncheckedConstraints.size());
+      final var expected = new UncheckedConstraint(multiversionedConstraintInvocationId, 0);
+      assertEquals(expected, uncheckedConstraints.getFirst());
     }
 
     /**
@@ -706,7 +784,8 @@ public class CommandExpansionConstraintsTests {
       // Update the version from "latest" to 0
       hasura.updatePlanConstraintSpecVersion(multiversionedConstraintInvocationId, 0);
 
-      expectSuccessfulExpansion(initialSimSeqId, initialSimulation, force);
+      final var results = expectSuccessfulExpansion(initialSimSeqId, initialSimulation, force);
+      assertTrue(results.isEmpty());
     }
 
     /**
@@ -722,14 +801,15 @@ public class CommandExpansionConstraintsTests {
       // Upload a new version of the multiversioned constraint
       hasura.updateConstraintDefinition(multiversionedConstraintInvocationId.id(), errorConstraintDefinition);
 
+      final List<UncheckedConstraint> uncheckedConstraints;
       if (force != null && force) {
-        expectSuccessfulExpansion(currentSeqId, currentSimulation, force);
+        uncheckedConstraints = expectSuccessExpansion(force);
       } else {
-        final var uncheckConstraints = expectFailedExpansion(force);
-        assertEquals(1, uncheckConstraints.size());
-        final var expected = new UncheckedConstraint(multiversionedConstraintInvocationId, 2);
-        assertEquals(expected, uncheckConstraints.getFirst());
+        uncheckedConstraints = expectFailedExpansion(force);
       }
+      assertEquals(1, uncheckedConstraints.size());
+      final var expected = new UncheckedConstraint(multiversionedConstraintInvocationId, 2);
+      assertEquals(expected, uncheckedConstraints.getFirst());
     }
 
     /**
@@ -745,7 +825,8 @@ public class CommandExpansionConstraintsTests {
       // Upload a new version of the multiversioned constraint
       hasura.updateConstraintDefinition(multiversionedConstraintInvocationId.id(), errorConstraintDefinition);
 
-      expectSuccessfulExpansion(initialSimSeqId, initialSimulation, force);
+      final var results = expectSuccessfulExpansion(initialSimSeqId, initialSimulation, force);
+      assertTrue(results.isEmpty());
     }
 
     /**
@@ -774,14 +855,15 @@ public class CommandExpansionConstraintsTests {
       hasura.updateConstraintArguments(argConstraint, newArgs);
 
       // Expansion should only pass when force is "true"
-      if(force != null && force) {
-        expectSuccessfulExpansion(currentSeqId, currentSimulation, force);
+      final List<UncheckedConstraint> uncheckedConstraints;
+      if (force != null && force) {
+        uncheckedConstraints = expectSuccessExpansion(force);
       } else {
-        final var uncheckedConstraints = expectFailedExpansion(force);
-        assertEquals(1, uncheckedConstraints.size());
-        final var expected = new UncheckedConstraint(argConstraint, 0, newArgs);
-        assertEquals(expected, uncheckedConstraints.getFirst());
+        uncheckedConstraints = expectFailedExpansion(force);
       }
+      assertEquals(1, uncheckedConstraints.size());
+      final var expected = new UncheckedConstraint(argConstraint, 0, newArgs);
+      assertEquals(expected, uncheckedConstraints.getFirst());
     }
 
     /**
@@ -809,7 +891,8 @@ public class CommandExpansionConstraintsTests {
                                                           .build());
 
       // Expansion should pass
-      expectSuccessfulExpansion(initialSimSeqId, initialSimulation, force);
+      final var results = expectSuccessfulExpansion(initialSimSeqId, initialSimulation, force);
+      assertTrue(results.isEmpty());
     }
 
     //region Not Constraint Mismatches
@@ -827,8 +910,8 @@ public class CommandExpansionConstraintsTests {
     void constraintLockedVersionEqualLatest(Boolean force) throws IOException {
       // Change the version from "latest" (concretely 1) to 1
       hasura.updatePlanConstraintSpecVersion(multiversionedConstraintInvocationId, 1);
-      expectSuccessfulExpansion(currentSeqId, currentSimulation, force);
-      expectSuccessfulExpansion(initialSimSeqId, initialSimulation, force);
+      assertTrue(expectSuccessfulExpansion(currentSeqId, currentSimulation, force).isEmpty());
+      assertTrue(expectSuccessfulExpansion(initialSimSeqId, initialSimulation, force).isEmpty());
     }
 
     /**
@@ -856,8 +939,8 @@ public class CommandExpansionConstraintsTests {
                                                           .add("lowerBound", 1)
                                                           .build());
       // Expansion should pass
-      expectSuccessfulExpansion(currentSeqId, currentSimulation, force);
-      expectSuccessfulExpansion(initialSimSeqId, initialSimulation, force);
+      assertTrue(expectSuccessfulExpansion(currentSeqId, currentSimulation, force).isEmpty());
+      assertTrue(expectSuccessfulExpansion(initialSimSeqId, initialSimulation, force).isEmpty());
     }
 
     /**
@@ -871,8 +954,8 @@ public class CommandExpansionConstraintsTests {
     void disabledConstraintRemoved(Boolean force) throws IOException {
       hasura.deleteConstraintInvocationPlanSpec(errorConstraintInvocationId);
 
-      expectSuccessfulExpansion(currentSeqId, currentSimulation, force);
-      expectSuccessfulExpansion(initialSimSeqId, initialSimulation, force);
+      assertTrue(expectSuccessfulExpansion(currentSeqId, currentSimulation, force).isEmpty());
+      assertTrue(expectSuccessfulExpansion(initialSimSeqId, initialSimulation, force).isEmpty());
     }
     //endregion
 
@@ -887,8 +970,8 @@ public class CommandExpansionConstraintsTests {
     @ValueSource(booleans = {false, true})
     void enabledConstraintDisabled(Boolean force) throws IOException {
       hasura.updatePlanConstraintSpecEnabled(multiversionedConstraintInvocationId, false);
-      expectSuccessfulExpansion(currentSeqId, currentSimulation, force);
-      expectSuccessfulExpansion(initialSimSeqId, initialSimulation, force);
+      assertTrue(expectSuccessfulExpansion(currentSeqId, currentSimulation, force).isEmpty());
+      assertTrue(expectSuccessfulExpansion(initialSimSeqId, initialSimulation, force).isEmpty());
     }
 
     /**
@@ -901,18 +984,9 @@ public class CommandExpansionConstraintsTests {
     @ValueSource(booleans = {false, true})
     void enabledConstraintRemoved(Boolean force) throws IOException {
       hasura.deleteConstraintInvocationPlanSpec(multiversionedConstraintInvocationId);
-      expectSuccessfulExpansion(currentSeqId, currentSimulation, force);
-      expectSuccessfulExpansion(initialSimSeqId, initialSimulation, force);
+      assertTrue(expectSuccessfulExpansion(currentSeqId, currentSimulation, force).isEmpty());
+      assertTrue(expectSuccessfulExpansion(initialSimSeqId, initialSimulation, force).isEmpty());
     }
     //endregion
   }
-
-  /*
-   * Tests Needed:
-   * (Fails on Force Off, Passes with Force On):
-   *   X there is a constraint run with violations on the sim dataset
-   *   X there is a constraint run with errors on the sim dataset
-   *   X there are no constraints run on the sim dataset
-   *
-   */
 }

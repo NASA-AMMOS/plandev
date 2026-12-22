@@ -70,7 +70,9 @@ describe("buildResult", () => {
 
   it("keeps plain text around malformed or oversized Cargo records", () => {
     const stderr = 'before\n{"partial"\n{' + "x".repeat(LIMITS.log) + "\nafter";
-    assert.equal(buildResult(job(pin + success, { stderr })).log, 'before\n{"partial"\n[… oversized Cargo record]\nafter');
+    const built = buildResult(job(pin + success, { stderr }));
+    assert.deepEqual(built.diagnostics, []);
+    assert.equal(built.log, 'before\n{"partial"\n[… oversized Cargo record]\nafter');
   });
 
   it("keeps a warning split across stderr chunks and returns the verified module", async () => {
@@ -87,6 +89,10 @@ describe("buildResult", () => {
     assert.ok(chunks >= 2);
     const built = buildResult({ ...result, cleanup: { released: true } });
     assert.equal(built.wasmBase64, wasmBase64);
+    assert.deepEqual(built.diagnostics, [{
+      severity: "warning", message: "unused import: `core::mem`", code: "unused_imports",
+      file: "sequences/commissioning/src/bin/startup.rs", line: 7, column: 5,
+    }]);
     assert.match(built.log, /Running `cargo build/);
     assert.match(built.log, /warning: unused import/);
     assert.match(built.log, /The module fits/);
@@ -103,10 +109,47 @@ describe("buildResult", () => {
         assert.ok(e instanceof Failed);
         assert.equal(e.body.error, error);
         assert.match(e.body.log!, expected);
+        assert.deepEqual(e.body.diagnostics, name === "verify" ? [] : [{
+          severity: "error", message: "intentional smoke failure", file: "src/bin/broken.rs", line: 16, column: 1,
+        }]);
         assert.doesNotMatch(e.body.log!, /compiler-message|build-finished/);
         return true;
       });
     }
+  });
+
+  it("resolves the primary span (region of code causing the message) against the emitting package and hides scratch paths", () => {
+    const source = "/scratch/20001/source/";
+    const manifest_path = source + "dictionary/Cargo.toml";
+    const record = (file_name: string) => JSON.stringify({
+      reason: "compiler-message", manifest_path,
+      message: { level: "note", message: `see ${source}dictionary/src/lib.rs`, spans: [
+        { is_primary: false, file_name: "other.rs", line_start: 1, column_start: 2 },
+        { is_primary: true, file_name, line_start: 3, column_start: 4 },
+      ] },
+    });
+    const stderr = [record("src/lib.rs"), record(source + "dictionary/src/lib.rs"), record("../outside.rs"),
+      record("/scratch/20001/target/generated.rs"), "failed in /scratch/20001/tmp"].join("\n");
+    const built = buildResult(job(pin + success, { stderr }));
+    const note = { severity: "info", message: "see dictionary/src/lib.rs" };
+    const located = { ...note, file: "dictionary/src/lib.rs", line: 3, column: 4 };
+    assert.deepEqual(built.diagnostics, [located, located, note, note]);
+    assert.doesNotMatch(built.log, /\/scratch\//);
+    assert.match(built.log, /failed in/);
+  });
+
+  it("keeps spanless messages and continues logging after the diagnostics limit", () => {
+    const message = (level: string, text: string) => JSON.stringify({
+      reason: "compiler-message", message: { level, message: text, spans: [] },
+    }) + "\n";
+    const stderr = message("help", "check the manifest") +
+      message("warning", "x".repeat(LIMITS.message + 1)).repeat(LIMITS.diagnostics) +
+      message("note", "still in the log");
+    const built = buildResult(job(pin + success, { stderr }));
+    assert.deepEqual(built.diagnostics[0], { severity: "hint", message: "check the manifest" });
+    assert.equal(built.diagnostics.length, LIMITS.diagnostics);
+    assert.equal(built.diagnostics[1].message.length, LIMITS.message);
+    assert.match(built.log, /still in the log/);
   });
 
   it("passes through worker errors before and after pinning", () => {

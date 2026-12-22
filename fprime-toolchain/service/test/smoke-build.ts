@@ -6,7 +6,7 @@ import { it } from "node:test";
 import { buildResult } from "../src/build.ts";
 import { runJob } from "../src/job.ts";
 import { LeasePool } from "../src/lease.ts";
-import { type BuildRequest, type ErrorCode, Failed } from "../src/payloads.ts";
+import { type BuildRequest, type Diagnostic, type ErrorCode, Failed } from "../src/payloads.ts";
 import { buildJobInput, requireReadOnlyWorkspaceMount } from "../src/workspace.ts";
 
 const memoryFile = existsSync("/sys/fs/cgroup/memory.current")
@@ -28,16 +28,23 @@ it("builds the requested Git snapshot and preserves its commit on failure", asyn
   async function build(
     request: BuildRequest,
     expected: Buffer | ErrorCode,
-    { log, message, diagnostic }: { log?: RegExp; message?: string; diagnostic?: string } = {},
+    { log, message, diagnostic }: {
+      log?: RegExp;
+      message?: string;
+      diagnostic?: Pick<Diagnostic, "severity" | "message" | "file">;
+    } = {},
   ) {
     const expectedCommit = readFileSync(`/ws/expected/${request.workspaceLocation}.commit`, "utf8").trim();
     const input = await buildJobInput(request);
     const result = await runJob(pool, "build", [], { input, signal: AbortSignal.timeout(300_000) });
     assert.deepEqual(result.cleanup, { released: true });
-    if (diagnostic) {
-      const messages = result.stderr.split("\n").filter((line) => line.startsWith("{"))
-        .map((line) => JSON.parse(line)).filter((record) => record.reason === "compiler-message");
-      assert.ok(messages.some((record) => record.message.message === diagnostic), result.stderr);
+    function checkOutput(body: { log?: string; diagnostics?: Diagnostic[] }) {
+      if (log) assert.match(body.log!, log);
+      assert.doesNotMatch(body.log ?? "", /\/scratch\//);
+      if (diagnostic) {
+        assert.ok(body.diagnostics?.some((d) => d.severity === diagnostic.severity &&
+          d.message === diagnostic.message && d.file === diagnostic.file), JSON.stringify(body.diagnostics));
+      }
     }
     if (typeof expected === "string") {
       assert.throws(() => buildResult(result), (e) => {
@@ -45,7 +52,7 @@ it("builds the requested Git snapshot and preserves its commit on failure", asyn
         assert.equal(e.body.error, expected, result.stderr);
         assert.equal(e.body.commit, expectedCommit);
         assert.ok(!("wasmBase64" in e.body));
-        if (log) assert.match(e.body.log!, log);
+        checkOutput(e.body);
         if (message) assert.equal(e.body.message, message);
         return true;
       });
@@ -53,7 +60,7 @@ it("builds the requested Git snapshot and preserves its commit on failure", asyn
       assert.equal(result.code, 0, result.stderr);
       const built = buildResult(result);
       assert.equal(built.commit, expectedCommit);
-      if (log) assert.match(built.log, log);
+      checkOutput(built);
       assert.deepEqual(Buffer.from(built.wasmBase64, "base64"), expected);
     }
   }
@@ -84,12 +91,22 @@ it("builds the requested Git snapshot and preserves its commit on failure", asyn
 
   await measure([rootRequest, expectedRootBinaryBytes]);
   await measure(
-    [nestedRequest, expectedNestedBinaryBytes, { diagnostic: "unused import: `core::mem`", log: /warning: unused import/ }],
+    [nestedRequest, expectedNestedBinaryBytes, {
+      diagnostic: { severity: "warning", message: "unused import: `core::mem`", file: nestedRequest.sequencePath },
+      log: /warning: unused import/,
+    }],
     [{ ...rootRequest, sequencePath: "src/bin/broken.rs" }, "BUILD_FAILED", {
-      diagnostic: "intentional smoke failure", log: /error: intentional smoke failure/,
+      diagnostic: { severity: "error", message: "intentional smoke failure", file: "src/bin/broken.rs" },
+      log: /error: intentional smoke failure/,
     }],
   );
   assert.match(readFileSync("/ws/flight/src/bin/startup.rs", "utf8"), /uncommitted change/);
+
+  await t.test("points a nested build at the broken shared helper", async () => {
+    await build({ ...nestedRequest, workspaceLocation: "broken-helper" }, "BUILD_FAILED", {
+      diagnostic: { severity: "error", message: "broken shared helper", file: "dictionary/src/lib.rs" },
+    });
+  });
 
   await t.test("distinguishes a missing file from a Cargo target mismatch", async () => {
     await build({ ...rootRequest, sequencePath: "src/bin/missing.rs" }, "SEQUENCE_NOT_FOUND", {

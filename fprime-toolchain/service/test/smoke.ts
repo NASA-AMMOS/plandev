@@ -69,7 +69,7 @@ it("generates a shared dictionary and a root sequence package over HTTP, cleanin
   // The next container mounts this disposable volume read-only for the real worker.
   const cache = process.env.SMOKE_CACHE === "true";
   const directories = [
-    "expected", "flight", "redirect", "no-autobins", "stale-lock", "missing-limits", "tight-limits",
+    "expected", "flight", "redirect", "no-autobins", "stale-lock", "missing-limits", "tight-limits", "broken-helper",
   ];
   if (cache) directories.push("command", "dictionary", "helper", "profile");
   for (const name of directories) {

@@ -8,8 +8,8 @@ each reviewed in 10–30 minutes. Each commit leaves the build and tests green.
 decisions or findings, and set "Next up". It is the hand-off between work sessions. This file is for the
 alpha branches only; remove it before anything merges to `develop`.
 
-**Next up:** 2.25. Run `./fprime-toolchain/smoke-test --cache` in Compose to confirm the
-2.22c–2.24 build, cache and log checks. 2.20–2.24 built, pending review. D15 (2026-12-16) gives
+**Next up:** 2.26. Run `./fprime-toolchain/smoke-test --cache` in Compose to confirm the
+2.22c–2.25 build, cache and diagnostic checks. 2.20–2.25 built, pending review. D15 (2026-12-16) gives
 Node `DAC_OVERRIDE` and `FOWNER`: it cleans job scratch itself, with no cleanup helper, and spawns in the job
 directory, so the launcher's `--cwd` (2.10a) is gone.
 D13 puts the build workflow in Python. D14 uses a standard-library Python launcher and
@@ -908,21 +908,25 @@ D13 proposes the worker pipe contract.
         Include wrapper text mixed with JSON and one line split across chunks.
   - The worker forwards Cargo JSON and plain tool text directly to stderr. Node keeps
     the first 1 MiB, renders compiler messages for the log and drops Cargo bookkeeping.
-    In 2.25, extend `buildLog` to collect diagnostics in the same pass. The nested warning
-    in `service/test/fixtures/cargo` already has a workspace-relative span.
+    The nested warning in `service/test/fixtures/cargo` already has a workspace-relative span.
 
-- [ ] **2.25. Translate compiler diagnostics for SeqDev** (`service/`, 15–25 min)
+- [x] **2.25. Translate compiler diagnostics for SeqDev** (`service/`, 15–25 min)
 
   Show users which workspace file needs attention without exposing private scratch paths.
   Warnings alone must never fail a build.
 
-  - [ ] In Node, read `compiler-message` records incrementally from bounded stderr.
+  - [x] In Node, read `compiler-message` records incrementally from bounded stderr.
         Map severity, message, optional code and primary span to 2.5. Preserve workspace-relative
         paths. Resolve package-relative spans against the emitting package. Check errors in
         both the selected sequence and a shared helper point to the right workspace files.
-  - [ ] Keep a useful bounded log for spanless errors, malformed output and native
+  - [x] Keep a useful bounded log for spanless errors, malformed output and native
         verification. Strip scratch paths. Test 2.24's fixtures, nested projects,
         oversized records and messages without a primary span.
+  - `buildLog` reads the bounded stderr one line at a time after the worker exits. Keep one
+    diagnostic per compiler message and leave child notes in the rendered log. Use the
+    emitting crate's manifest for package-relative spans. If the location is missing or
+    outside the snapshot, keep the message without a file link. The smoke test breaks
+    the shared helper and checks the nested build points to `dictionary/src/lib.rs`.
 
 - [ ] **2.26. Connect `POST /build` to the runner** (20–25 min)
 

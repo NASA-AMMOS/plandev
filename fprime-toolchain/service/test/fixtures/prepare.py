@@ -51,7 +51,7 @@ def commit(workspace):
     (expected / f'{workspace.name}.commit').write_bytes(sha)
 
 
-# Each cache case changes one input from the same commit. Preserve the dictionary's CRLF.
+# Each case changes one input from the same commit. Preserve the dictionary's CRLF.
 def edit(name, path, old, new):
     workspace = clone(name)
     file = workspace / path
@@ -144,6 +144,9 @@ commit(missing)
 tight = clone('tight-limits')
 (tight / limits).write_text((repo / limits).read_text().replace('guest_memory = 8192', 'guest_memory = 1'))
 commit(tight)
+
+edit('broken-helper', 'dictionary/src/lib.rs', b'CdhCore.cmdDisp.CMD_NO_OP();',
+     b'core::compile_error!("broken shared helper");')
 
 if '--cache' in sys.argv:
     edit('command', 'src/bin/startup.rs', b'CMD_NO_OP();', b'CMD_NO_OP_STRING("edited sequence");')

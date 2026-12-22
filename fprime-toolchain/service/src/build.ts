@@ -1,6 +1,8 @@
 import type { JobResult } from "./job.ts";
 import type { Cleanup } from "./lease.ts";
-import { type BuildSuccess, type ErrorCode, errorBody, Failed, LIMITS, tail } from "./payloads.ts";
+import {
+  boundDiagnostics, type BuildSuccess, type Diagnostic, type ErrorCode, errorBody, Failed, LIMITS, tail,
+} from "./payloads.ts";
 
 // Match fprime-project-build. Both records together fit superviseJob's 16 MiB stdout limit.
 const WASM_BYTES = 8 * 1024 * 1024;
@@ -51,27 +53,77 @@ function readError(record: Record<string, unknown>, allowed: readonly ErrorCode[
   return { code, message };
 }
 
-/** Cargo JSON and plain tool output share stderr. Keep rustc's rendered text in the
- * response log and leave the original records in JobResult for diagnostics (2.25). */
-function buildLog(stderr: string): string {
+// D13: the worker extracts the pinned workspace under /scratch/<uid>/source.
+function stripScratch(text: string): string {
+  return text.replaceAll(/\/scratch\/\d+\/source\//g, "").replaceAll(/\/scratch\/\d+\b/g, "<job>");
+}
+
+/** Resolve only display paths, never open a file named by tool output. */
+function workspaceFile(file: unknown, manifest: unknown): string | undefined {
+  if (typeof file !== "string" || !file) return;
+  const source = /^\/scratch\/\d+\/source\//;
+  let relative = file;
+  if (file.startsWith("/")) {
+    if (!source.test(file)) return;
+    relative = file.replace(source, "");
+  } else if (typeof manifest === "string") {
+    // Use the emitting crate (possibly a shared helper), not the requested sequence.
+    // Cargo often already includes the package directory in the span.
+    if (!source.test(manifest) || !manifest.endsWith("/Cargo.toml")) return;
+    const directory = manifest.replace(source, "").slice(0, -"Cargo.toml".length);
+    if (!file.startsWith(directory)) relative = directory + file;
+  }
+  if (/[\\\0\r\n:<>]/.test(relative)) return;
+  if (relative.split("/").some((part) => !part || part === "." || part === "..")) return;
+  return relative;
+}
+
+function compilerDiagnostic(message: Record<string, unknown>, manifest: unknown): Diagnostic | undefined {
+  const { level, code, spans, message: text } = message;
+  if (typeof text !== "string" || !text.trim()) return;
+  const severity = level === "note" ? "info" : level === "help" ? "hint" : level;
+  if (severity !== "error" && severity !== "warning" && severity !== "info" && severity !== "hint") return;
+
+  const diagnostic: Diagnostic = { severity, message: stripScratch(text) };
+  if (code && typeof code === "object" && "code" in code && typeof code.code === "string") {
+    diagnostic.code = stripScratch(code.code);
+  }
+
+  const span = Array.isArray(spans) && spans.find((s) => s?.is_primary === true);
+  if (!span) return diagnostic;
+  const file = workspaceFile(span.file_name, manifest);
+  const { line_start: line, column_start: column } = span;
+  if (!file || !Number.isSafeInteger(line) || line < 1 || !Number.isSafeInteger(column) || column < 1) return diagnostic;
+  return { ...diagnostic, file, line, column };
+}
+
+/** Parse each Cargo record once. Only the worker's result and exit status decide success. */
+function buildLog(stderr: string) {
+  const diagnostics: Diagnostic[] = [];
   // superviseJob has already joined pipe chunks and capped stderr at 1 MiB.
   const lines = stderr.split("\n");
   for (let i = 0; i < lines.length; i++) {
     // Preserve the original line ending for plain text. Rendered messages supply their own.
     const line = i === lines.length - 1 ? lines[i] : lines[i] + "\n";
-    lines[i] = renderLogLine(line);
+    lines[i] = renderLogLine(line, diagnostics);
   }
-  return lines.join("");
+  return { log: stripScratch(lines.join("")), diagnostics };
 }
 
-function renderLogLine(line: string): string {
+function renderLogLine(line: string, diagnostics: Diagnostic[]): string {
   if (!line.startsWith("{")) return line;
   if (line.length > LIMITS.log) return "[… oversized Cargo record]\n";
   try {
     const record = JSON.parse(line);
     switch (record.reason) {
-      case "compiler-message":
-        return typeof record.message?.rendered === "string" ? record.message.rendered : line;
+      case "compiler-message": {
+        const message = record.message;
+        if (!message || typeof message !== "object") return line;
+        const diagnostic = compilerDiagnostic(message, record.manifest_path);
+        if (diagnostic && diagnostics.length < LIMITS.diagnostics) diagnostics.push(diagnostic);
+        if (typeof message.rendered === "string" && message.rendered) return message.rendered;
+        return diagnostic ? diagnostic.message + "\n" : line;
+      }
       case "compiler-artifact":
       case "build-script-executed":
       case "build-finished":
@@ -87,9 +139,10 @@ function renderLogLine(line: string): string {
  * even when the worker was stopped or the rest of stdout is unusable. Only stderr supplies logs. */
 export function buildResult(job: JobResult & { cleanup: Cleanup }): BuildSuccess {
   const { stdout, code, signal, stopped, cleanup } = job;
-  const log = buildLog(job.stderr) + (job.stderrTruncated ? "\n[… log truncated]" : "");
+  const { log: text, diagnostics } = buildLog(job.stderr);
+  const log = text + (job.stderrTruncated ? "\n[… log truncated]" : "");
   let commit: string | undefined;
-  const invalid = (message: string) => new Failed(500, errorBody("INTERNAL", message, { commit, log }));
+  const invalid = (message: string) => new Failed(500, errorBody("INTERNAL", message, { commit, log, diagnostics }));
 
   // A failure before pinning is a single error record. All other responses start with a pin.
   const end = stdout.indexOf("\n");
@@ -130,11 +183,11 @@ export function buildResult(job: JobResult & { cleanup: Cleanup }): BuildSuccess
     const failure = readError(result, commit ? AFTER_PIN : BEFORE_PIN, invalid);
     if (code !== 1) throw invalid(`worker reported an error but exited with code ${code}`);
     const status = failure.code === "INTERNAL" ? 500 : 422;
-    throw new Failed(status, errorBody(failure.code, failure.message, { commit, log }));
+    throw new Failed(status, errorBody(failure.code, stripScratch(failure.message), { commit, log, diagnostics }));
   }
   if (!commit) throw invalid("worker reported success without a commit");
   if (code !== 0) throw invalid(`worker exited with code ${code} after reporting success`);
   if (Object.keys(result).length !== 1) throw invalid("unexpected fields in worker success record");
   const wasmBase64 = readModule(result.wasmBase64, invalid);
-  return { commit, wasmBase64, log: tail(log, LIMITS.log), diagnostics: [] };
+  return { commit, wasmBase64, log: tail(log, LIMITS.log), diagnostics: boundDiagnostics(diagnostics) };
 }

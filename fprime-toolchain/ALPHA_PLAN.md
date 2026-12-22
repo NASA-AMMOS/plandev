@@ -8,8 +8,8 @@ each reviewed in 10–30 minutes. Each commit leaves the build and tests green.
 decisions or findings, and set "Next up". It is the hand-off between work sessions. This file is for the
 alpha branches only; remove it before anything merges to `develop`.
 
-**Next up:** 2.23. Run `./fprime-toolchain/smoke-test` in Compose to confirm the new
-2.22c failure cases. 2.20–2.22c built, pending review. D15 (2026-12-16) gives
+**Next up:** 2.24. Run `./fprime-toolchain/smoke-test --cache` in Compose to confirm the
+2.22c failures and 2.23 dependency reuse. 2.20–2.23 built, pending review. D15 (2026-12-16) gives
 Node `DAC_OVERRIDE` and `FOWNER`: it cleans job scratch itself, with no cleanup helper, and spawns in the job
 directory, so the launcher's `--cwd` (2.10a) is gone.
 D13 puts the build workflow in Python. D14 uses a standard-library Python launcher and
@@ -877,19 +877,24 @@ D13 proposes the worker pipe contract.
     own SHA, return no wasm and release the lease. Repeating the root and redirected
     requests with only the hash changed checks that dictionary validation comes first.
 
-- [ ] **2.23. Compare seeded and empty targets** (image regression test, 20–30 min)
+- [x] **2.23. Compare seeded and empty targets** (image regression test, 20–30 min)
 
   Copying precompiled dependencies should save work without changing the result.
   If Cargo doesn't reuse them or the outputs differ, use empty private targets while investigating.
 
-  - [ ] Build the same project concurrently with separate leases and targets. Then build
+  - [x] Build the same project concurrently with separate leases and targets. Then build
         pinned snapshots A, B and A again, each with a fresh target.
-  - [ ] Compare each seeded build with an independent cold build. Require identical bytes
+  - [x] Compare each seeded build with an independent cold build. Require identical bytes
         or the expected failure. Cover equal commit timestamps and isolated edits to a
         command, the dictionary and a shared helper. Tighten one package's restriction
         profile and confirm only that package's affected sequence fails.
-  - [ ] Use verbose Cargo output to identify reused dependencies and confirm local code
+  - [x] Use verbose Cargo output to identify reused dependencies and confirm local code
         recompiles. Measure copy time, total elapsed time and disk overhead separately on MathDeployment.
+  - `--cache` adds six cold builds to the usual smoke test. Two local runs with the real
+    worker reused 29 dependencies, rebuilt `mission` and the sequence package, and
+    matched all verified bytes and expected failures. The private copy took about
+    76–213 ms and 96 MiB. Jobs took 0.8–1.3 s seeded and 7.6–10.7 s cold. Confirm in the image
+    before using these figures for sizing. Timings are informational.
 
 - [ ] **2.24. Capture Cargo messages from the same build** (`fprime-project-build`, 15–20 min)
 

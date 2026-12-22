@@ -4,6 +4,13 @@ set -eu
 cd "$(dirname "$0")/.."
 dictionary=sequencing-server/plugins/fprime-dictionary-parser/test/dictionary/MathDeploymentTopologyDictionary.json
 
+# --cache adds several full Rust builds from empty targets.
+case "$*" in
+  "") cache=false ;;
+  --cache) cache=true; set -- test/smoke-cache.ts ;;
+  *) echo "usage: $0 [--cache]" >&2; exit 2 ;;
+esac
+
 # Never use the stack's workspace store. Only the setup container can write the disposable volume.
 volume=$(docker volume create)
 trap 'docker volume rm "$volume" >/dev/null' EXIT
@@ -22,5 +29,5 @@ services:
 EOF_COMPOSE
 }
 
-run_smoke rw --build fprime_toolchain node --test test/smoke.ts
-run_smoke ro fprime_toolchain node --test --test-concurrency=1 test/job.test.ts test/cleanup.test.ts test/smoke-build.ts
+run_smoke rw --build -e SMOKE_CACHE="$cache" fprime_toolchain node --test test/smoke.ts
+run_smoke ro fprime_toolchain node --test --test-concurrency=1 test/job.test.ts test/cleanup.test.ts test/smoke-build.ts "$@"

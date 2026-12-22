@@ -36,7 +36,7 @@ def run(*args, cwd=repo):
     subprocess.run(args, cwd=cwd, check=True)
 
 
-# The build container cannot change HEAD. Give each failure its own copy of the good commit.
+# The read-only build container needs one repo per revision.
 def clone(name):
     workspace = repo.parent / name
     run('git', 'clone', '-q', '--no-hardlinks', repo, workspace)
@@ -49,6 +49,16 @@ def commit(workspace):
         'commit', '-qm', workspace.name, cwd=workspace)
     sha = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=workspace)
     (expected / f'{workspace.name}.commit').write_bytes(sha)
+
+
+# Each cache case changes one input from the same commit. Preserve the dictionary's CRLF.
+def edit(name, path, old, new):
+    workspace = clone(name)
+    file = workspace / path
+    data = file.read_bytes()
+    assert data.count(old) == 1, path
+    file.write_bytes(data.replace(old, new))
+    commit(workspace)
 
 
 # Recreate the returned files from the init step as the snapshot worker would, including the linker mode.
@@ -96,6 +106,8 @@ for project, command in ((repo, 'CMD_NO_OP()'), (nested, 'CMD_NO_OP_STRING("comm
 (repo / 'src/bin/broken.rs').write_text('compile_error!("intentional smoke failure");\n')
 run('cargo', 'generate-lockfile', '--offline')
 
+# Cache tests must distinguish revisions even when Git timestamps are identical.
+os.environ['GIT_AUTHOR_DATE'] = os.environ['GIT_COMMITTER_DATE'] = '2026-01-01T00:00:00Z'
 run('git', 'init', '-q')
 commit(repo)
 
@@ -129,6 +141,14 @@ commit(missing)
 tight = clone('tight-limits')
 (tight / limits).write_text((repo / limits).read_text().replace('guest_memory = 8192', 'guest_memory = 1'))
 commit(tight)
+
+if '--cache' in sys.argv:
+    edit('command', 'src/bin/startup.rs', b'CMD_NO_OP();', b'CMD_NO_OP_STRING("edited sequence");')
+    edit('dictionary', 'dictionary/commands.json', b'"opcode" : 16777216,', b'"opcode" : 16777471,')
+    edit('helper', 'dictionary/src/lib.rs', b'CMD_NO_OP();', b'CMD_NO_OP_STRING("edited helper");')
+    edit('profile', 'sequences/commissioning/profile_restrict.toml',
+         b'[expressions.method_call.commands]\ndefault = "Allow"',
+         b'[expressions.method_call.commands]\ndefault = { Error = { message = "blocked by commissioning profile" } }')
 
 # Building from the working tree instead of the pinned commit must fail.
 (repo / 'src/bin/startup.rs').write_text('compile_error!("uncommitted change");\n')

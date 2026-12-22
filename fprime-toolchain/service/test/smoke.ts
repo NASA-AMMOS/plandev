@@ -67,12 +67,17 @@ it("generates a shared dictionary and a root sequence package over HTTP, cleanin
 
   // The setup job runs Git and the reference builds as the pool's only uid.
   // The next container mounts this disposable volume read-only for the real worker.
-  for (const name of ["expected", "flight", "redirect", "no-autobins", "stale-lock", "missing-limits", "tight-limits"]) {
+  const cache = process.env.SMOKE_CACHE === "true";
+  const directories = [
+    "expected", "flight", "redirect", "no-autobins", "stale-lock", "missing-limits", "tight-limits",
+  ];
+  if (cache) directories.push("command", "dictionary", "helper", "profile");
+  for (const name of directories) {
     const dir = `/ws/${name}`;
     mkdirSync(dir, { mode: 0o755 });
     chownSync(dir, uid, uid);
   }
-  const setup = await runJob(pool, "build", [], {
+  const setup = await runJob(pool, "build", cache ? ["--cache"] : [], {
     script: `${import.meta.dirname}/fixtures/prepare.py`,
     input: JSON.stringify(good.body),
     signal: AbortSignal.timeout(300_000),

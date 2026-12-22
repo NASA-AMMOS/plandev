@@ -1,0 +1,15 @@
+{"reason":"build-finished","success":true}
+    Finished `release` profile [optimized] target(s) in 0.72s
+Limits (sequencer.toml): memory 1 B, heap 8 pages, code 256 pages, operand stack 1024 words, page 8192 B
+
+  Module  Bytes  Memory  Heap  Code  Fits
+  ------  -----  ------  ----  ----  ----
+  stdin     172     996     2     1  OVER
+
+Problems:
+  stdin
+    guestMemorySize needs 996 bytes but is configured for 1
+
+Re-run with --verbose for the full figures.
+
+Loading only: stackSize and the guest stack are measured by running a sequence, which `fprime-wasm test` does.

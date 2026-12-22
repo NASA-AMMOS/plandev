@@ -3,10 +3,22 @@
 #
 #   docker build -t plandev-fprime-toolchain fprime-toolchain
 #
+# The default target is `service`, the toolchain plus its internal HTTP service (service/), run as uid 1000.
+# The HTTP service requires a read-only volume at /ws. Standalone commands below need no volume.
+# `--target toolchain` builds the toolchain alone, as root.
+#
 #   health check:
 #   docker run --rm plandev-fprime-toolchain sh -c \
 #     'rustc -V && cargo -V && rust-analyzer --version && rustfmt -V && fprime-wasm --version && wasm-opt --version'
-FROM rust:1.100.0-bookworm
+#
+#   launcher check (no host mounts):
+#   docker run --rm --read-only --network none --security-opt no-new-privileges:true plandev-fprime-toolchain sh -ec '
+#     test "$(stat -c %u:%g:%a /opt/fprime/launcher.py)" = 0:0:444
+#     launch() { /usr/bin/python3 -I -S /opt/fprime/launcher.py -- "$@"; }
+#     launch /usr/bin/git --version
+#     launch /usr/bin/python3 -I -S /usr/local/bin/fprime-project-init --help
+#     test -x /usr/local/bin/fprime-project-build'
+FROM rust:1.100.0-bookworm AS toolchain
 
 ARG FPRIME_WASM_VERSION=0.1.10
 ARG BINARYEN_VERSION=version_132
@@ -59,6 +71,21 @@ RUN cp -r "/opt/fprime/vendor/fprime_macros-${FPRIME_WASM_VERSION}" /opt/fprime/
  && printf '\n[patch.crates-io]\nfprime_macros = { path = "/opt/fprime/fprime_macros" }\n' >> /.cargo/config.toml \
  && chmod -R a+rX /opt/fprime
 
+# Use init's release profile and wasm flags. Stub the local code before compiling so we build the
+# host and target dependencies without generating bindings or linking a sequence. Let Cargo remove
+# just the temporary package, keeping the dependencies and their fingerprints for private job copies.
+RUN --network=none --mount=type=bind,source=empty-dictionary.json,target=/tmp/empty-dictionary.json \
+    fprime-wasm init /tmp/dependency_seed --dictionary /tmp/empty-dictionary.json \
+ && cd /tmp/dependency_seed \
+ && printf 'fn main() { let _ = fprime_build::generate; }\n' > build.rs \
+ && printf '#![no_std]\nuse fprime_core as _;\n' > src/lib.rs \
+ && export CARGO_TARGET_DIR=/opt/fprime/target-seed \
+ && cargo generate-lockfile --offline \
+ && cargo build --frozen --lib --release --features wasm --target wasm32v1-none \
+ && cargo clean --frozen --release --target wasm32v1-none -p dependency_seed \
+ && chmod -R a=rX "$CARGO_TARGET_DIR" \
+ && cd / && rm -rf /tmp/dependency_seed
+
 # Restriction profiles: `#[fprime_main(<name>)]` reads profile_<name>.toml from the project root. fprime-wasm
 # ships them in its example crate, not in the published crates, and `init` doesn't generate them, so they are
 # fetched here, pinned by checksum, for new projects to copy.
@@ -72,5 +99,25 @@ RUN mkdir -p /opt/fprime/profiles && cd /opt/fprime/profiles \
  && chmod -R a+rX /opt/fprime/profiles
 
 # `fprime-project-init`: `fprime-wasm init`, adapted to this image. `fprime-project-build`: build and verify
-# one sequence, keeping the last good .wasm. See the scripts.
+# one sequence from a Git snapshot and return the verified bytes to Node.
 COPY --chmod=755 fprime-project-init fprime-project-build /usr/local/bin/
+
+FROM node:24.18.0-bookworm-slim AS service-deps
+
+WORKDIR /app
+COPY service/package.json service/package-lock.json ./
+RUN npm ci --omit=dev --ignore-scripts
+
+FROM toolchain AS service
+
+# Node's binary only: the service needs no npm at runtime. Both stages are bookworm, so its libraries match.
+COPY --from=service-deps /usr/local/bin/node /usr/local/bin/node
+
+WORKDIR /app
+COPY --from=service-deps /app/node_modules ./node_modules
+COPY service/package.json ./
+COPY service/src ./src
+COPY --chown=0:0 --chmod=0444 launcher/launcher.py /opt/fprime/launcher.py
+
+USER 1000:1000
+CMD ["node", "src/main.ts"]

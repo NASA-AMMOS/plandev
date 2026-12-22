@@ -1,0 +1,14 @@
+{
+  "metadata": {
+    "deploymentName": "Empty",
+    "frameworkVersion": "",
+    "projectVersion": "",
+    "libraryVersions": [],
+    "dictionarySpecVersion": "1.0.0"
+  },
+  "typeDefinitions": [],
+  "constants": [],
+  "commands": [],
+  "parameters": [],
+  "telemetryChannels": []
+}

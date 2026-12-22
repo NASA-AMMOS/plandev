@@ -1,19 +1,99 @@
 package gov.nasa.ammos.plandev.e2e.workspace.routes;
 
+import com.microsoft.playwright.Playwright;
+import com.microsoft.playwright.options.FilePayload;
+import com.microsoft.playwright.options.FormData;
+import com.microsoft.playwright.options.RequestOptions;
+import gov.nasa.ammos.plandev.e2e.utils.GatewayRequests;
+import gov.nasa.ammos.plandev.e2e.utils.HasuraRequests;
+import gov.nasa.ammos.plandev.e2e.utils.WorkspaceRequests;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.util.List;
+
+import static gov.nasa.ammos.plandev.e2e.E2ETestSuite.test_owner;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
 /**
  * Tests for the /ws/{workspaceId}/<path> routes.
- *
- * Disabled because the suite is skeletoned but not implemented.
  */
-@Disabled
 @Tag("workspace")
 public class SingleItemWorkspaceRoutesTests {
+  private static Playwright playwright;
+  private static HasuraRequests hasura;
+  private static WorkspaceRequests wsServer;
+  private static int cdictId;
+  private static int parcelId;
+  private static String ownerToken;
+
+  private int workspaceId;
+
+  @BeforeAll
+  static void beforeAll() throws IOException {
+    playwright = Playwright.create();
+    hasura = new HasuraRequests(playwright);
+    wsServer = new WorkspaceRequests(playwright);
+    try (final var gateway = new GatewayRequests(playwright)) {
+      ownerToken = gateway.login(test_owner);
+    }
+    cdictId = hasura.createMockCommandDictionary("Single Item Workspace Routes Test", "Workspace E2E Test");
+    parcelId = hasura.createMockParcel("Single Item Workspace Routes Parcel", cdictId);
+  }
+
+  @AfterAll
+  static void afterAll() throws IOException {
+    hasura.deleteMockParcel(parcelId);
+    hasura.deleteMockCommandDictionary(cdictId);
+    wsServer.close();
+    hasura.close();
+    playwright.close();
+  }
+
+  @BeforeEach
+  void beforeEach() throws IOException {
+    workspaceId = wsServer.createWorkspace(test_owner, "singleItemWS", parcelId);
+  }
+
+  @AfterEach
+  void afterEach() throws IOException {
+    wsServer.deleteWorkspace(workspaceId);
+  }
+
+  @Test
+  void encodedPathSeparatorsAreSupported() {
+    // ensure encoded file paths eg. "output%2Fresult.txt" in the URL are properly supported
+    final var encodedPath = "output%2Fresult.txt";
+    final var contents = "action output";
+    // plandev-actions encodes the entire path in the URL but sends only the basename in the multipart body.
+    final var file = new FilePayload("result.txt", "application/octet-stream", contents.getBytes(StandardCharsets.UTF_8));
+    final var options = RequestOptions.create()
+        .setHeader("Authorization", "Bearer " + ownerToken)
+        .setQueryParam("type", "file")
+        .setQueryParam("overwrite", false)
+        .setMultipart(FormData.create().set("file", file));
+    final var put = wsServer.makeRequest(
+        WorkspaceRequests.SINGLE_ITEM_URL.formatted(workspaceId, encodedPath), options, WorkspaceRequests.RequestType.PUT);
+    assertEquals(200, put.status(), put.text());
+
+    for (final var path : List.of(encodedPath, "output/result.txt")) {
+      final var get = wsServer.get(ownerToken, workspaceId, Path.of(path));
+      assertEquals(200, get.status(), path + ": " + get.text());
+      assertEquals(contents, get.text(), path);
+    }
+  }
+
   @Nested
+  @Disabled("Not implemented yet")
   class Get {
     @Test
     void forbidden() {
@@ -66,6 +146,7 @@ public class SingleItemWorkspaceRoutesTests {
   }
 
   @Nested
+  @Disabled("Not implemented yet")
   class Put {
     @Test
     void forbidden() {
@@ -178,6 +259,7 @@ public class SingleItemWorkspaceRoutesTests {
   }
 
   @Nested
+  @Disabled("Not implemented yet")
   class Delete {
     @Test
     void forbidden() {
@@ -238,6 +320,7 @@ public class SingleItemWorkspaceRoutesTests {
   }
 
   @Nested
+  @Disabled("Not implemented yet")
   class Post {
     @Test
     void noMoveOrCopyKey() {

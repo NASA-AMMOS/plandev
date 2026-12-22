@@ -94,6 +94,71 @@ jobs:
           path: |
             **/action-server/action-server-test-report.log
 
+  fprime-toolchain-service-tests:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ./fprime-toolchain/service
+    steps:
+      - name: Checkout Repo
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+      - name: Setup Node
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version-file: ./fprime-toolchain/service/.nvmrc
+          cache: npm
+          cache-dependency-path: ./fprime-toolchain/service/package-lock.json
+      - name: Install Dependencies
+        # ignore most NPM install scripts, only run those explicitly allowed in package.json
+        run: npm ci --ignore-scripts && npm rebuild --strict-allow-scripts
+      - name: Type-check
+        run: npm run build
+      - name: Run Tests
+        run: npm --silent run test
+      - name: Run Lease and Job Tests as Root
+        # As Node runs in Compose (D1): root with only these six capabilities and no-new-privileges, so the
+        # real chown, setuid and cleanup of job-owned scratch run. Mount Node and the launcher read-only at
+        # their service image paths to avoid building the full toolchain here. --init reaps killed orphans.
+        run: |
+          docker run --rm -v "$RUNNER_TEMP":/out node:24.18.0-bookworm-slim cp /usr/local/bin/node /out/node
+          docker run --rm --init --user 0:0 --read-only --cap-drop ALL --cap-add SETUID --cap-add SETGID \
+            --cap-add CHOWN --cap-add KILL --cap-add DAC_OVERRIDE --cap-add FOWNER \
+            --security-opt no-new-privileges:true --ipc=none --tmpfs /scratch:mode=0711,exec -e TMPDIR=/scratch \
+            -v "$RUNNER_TEMP/node":/usr/local/bin/node:ro -v "$PWD":/svc:ro \
+            -v "$PWD/../launcher/launcher.py":/opt/fprime/launcher.py:ro \
+            -w /svc rust:1.100.0-bookworm node --test test/lease.test.ts test/job.test.ts test/supervise.test.ts \
+            test/cleanup.test.ts
+      - name: Upload Test Results
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: F Prime Toolchain Service Test Results
+          path: |
+            **/fprime-toolchain/service/fprime-toolchain-service-test-report.log
+
+  fprime-python-tests:
+    runs-on: ubuntu-latest
+    # The toolchain image's base, for its /usr/bin/python3 and git. As root in a disposable container: the tests
+    # run the launcher as nobody and check it refuses root. no-new-privileges as in the Compose policy.
+    container:
+      image: rust:1.100.0-bookworm
+      options: --security-opt no-new-privileges
+    defaults:
+      run:
+        working-directory: ./fprime-toolchain
+    steps:
+      - name: Checkout Repo
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+      - name: Run Launcher Tests
+        working-directory: ./fprime-toolchain/launcher
+        run: |
+          test "$(id -u)" = 0  # Otherwise the uid and group refusal tests would skip.
+          /usr/bin/python3 -B -m unittest -v
+          /usr/bin/python3 -B -O -m unittest -v
+      - name: Run Init and Build Worker Tests
+        # No Rust compile: the worker tests use temporary directories (and, from 2.16, temporary git repos).
+        run: /usr/bin/python3 -B -m unittest -v test_project_init test_project_build
+
   db-tests:
     runs-on: ubuntu-latest
     environment: e2e-test

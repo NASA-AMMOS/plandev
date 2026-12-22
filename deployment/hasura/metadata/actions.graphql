@@ -214,6 +214,7 @@ type AssignActivitiesByFilterResponse {
 
 type ExpandAllSequencesResponse {
   success: Boolean!
+  id: Int!
   expandedSequencesBySeqId: json!
 }
 

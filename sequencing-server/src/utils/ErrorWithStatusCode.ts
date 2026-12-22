@@ -25,6 +25,12 @@ export type FormattedError = {
   data?: any
 }
 
+export type FormattedWarning = {
+  type: ErrorType,
+  message: string,
+  data?: any
+}
+
 export class ErrorWithStatusCode extends Error {
   public readonly statusCode: number;
   public readonly type: ErrorType
@@ -66,5 +72,13 @@ export class ErrorWithStatusCode extends Error {
     }
 
     return formattedError
+  }
+
+  warningFormat(): FormattedWarning {
+    return {
+      type: this.type,
+      message: this.message,
+      data: this.data
+    }
   }
 }

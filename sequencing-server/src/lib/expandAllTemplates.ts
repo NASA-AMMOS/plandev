@@ -13,7 +13,7 @@ import {gql} from 'graphql-request';
 import {
   ErrorType,
   ErrorWithStatusCode,
-  type FormattedError
+  type FormattedError, type FormattedWarning
 } from "../utils/ErrorWithStatusCode.js";
 import type {Constraint, ConstraintRequest, SimulationDataset, TemplateExpansionInputs} from "../types/types.js";
 import {DbExpansion} from "../db.js";
@@ -121,8 +121,7 @@ async function fetchLatestConstraintResults(simulationDatasetId: number): Promis
   // If latestRequest is undefined, there must have been nothing in the "constraint_request" array.
   if (latestRequest === undefined) {
     return new ErrorWithStatusCode(
-        `Cannot run expansion: Constraints have not yet been checked against simulation dataset ${simulationDatasetId}. `+
-        `(To skip constraint validation, use the 'force' flag.)`,
+        `Constraints have not yet been checked against simulation dataset ${simulationDatasetId}.`,
         400,
         ErrorType.INVALID_CONSTRAINTS
     );
@@ -193,7 +192,7 @@ async function fetchConstraintSpecification(planId: number): Promise<Constraint[
 /**
  * State validation before running template expansion.
  */
-export async function expandTemplatesPrecheck(simulationDataset: SimulationDataset): Promise<{ warnings: ErrorWithStatusCode[], constraintRequestId: number | null }> {
+export async function expandTemplatesPrecheck(simulationDataset: SimulationDataset): Promise<{ warnings: FormattedWarning[], constraintRequestId: number | null }> {
   const simulationDatasetId = simulationDataset.id;
   const planId = simulationDataset.simulation_specification.plan_id;
 
@@ -215,9 +214,8 @@ export async function expandTemplatesPrecheck(simulationDataset: SimulationDatas
     );
     if (numErrors > 0) {
       warnings.push(new ErrorWithStatusCode(
-          `Cannot run expansion: ${numErrors} constraint${(numErrors > 1) ? 's' : ''} encountered errors `+
-          `in latest constraint run for simulation dataset ${simulationDatasetId}. `+
-          `(To skip constraint validation, use the 'force' flag.)`,
+          `${numErrors} constraint${(numErrors > 1) ? 's' : ''} encountered errors `+
+          `in latest constraint run for simulation dataset ${simulationDatasetId}.`,
           400,
           ErrorType.INVALID_CONSTRAINTS
       ));
@@ -230,9 +228,8 @@ export async function expandTemplatesPrecheck(simulationDataset: SimulationDatas
     );
     if (numViolations > 0) {
       warnings.push(new ErrorWithStatusCode(
-          `Cannot run expansion: there ${(numViolations > 1) ? 'were' : 'was'} ` +
-          `${numViolations} violation${(numViolations > 1) ? 's' : ''} in the latest constraint run for simulation dataset ${simulationDatasetId}. ` +
-          `(To skip constraint validation, use the 'force' flag.)`,
+          `There ${(numViolations > 1) ? 'are' : 'is'} ${numViolations} violation${(numViolations > 1) ? 's' : ''} ` +
+          `in the latest constraint run for simulation dataset ${simulationDatasetId}.`,
           400,
           ErrorType.INVALID_CONSTRAINTS
       ));
@@ -290,9 +287,8 @@ export async function expandTemplatesPrecheck(simulationDataset: SimulationDatas
       const uncheckedConstraints = concrete_constraint_spec.length;
       if(uncheckedConstraints > 0) {
         warnings.push(new ErrorWithStatusCode(
-            `Cannot run expansion: ${uncheckedConstraints} constraint${(uncheckedConstraints > 1) ? 's' : ''} ` +
-            `${(uncheckedConstraints > 1) ? 'have' : 'has'} not been checked. ` +
-            `(To skip constraint validation, use the 'force' flag.)`,
+            `${uncheckedConstraints} constraint${(uncheckedConstraints > 1) ? 's' : ''} ` +
+            `${(uncheckedConstraints > 1) ? 'have' : 'has'} not been checked.`,
             400,
             ErrorType.INVALID_CONSTRAINTS,
             { uncheckedConstraints: concrete_constraint_spec }
@@ -301,7 +297,7 @@ export async function expandTemplatesPrecheck(simulationDataset: SimulationDatas
     }
   }
 
-  return { warnings, constraintRequestId};
+  return { warnings: warnings.map(w => w.warningFormat()), constraintRequestId};
 }
 
 /**
@@ -512,7 +508,7 @@ export async function writeFailedExpansionRequest(
     inputs: TemplateExpansionInputs,
     constraintRequestId: number | null,
     failureReason: FormattedError
-): Promise<void> {
+): Promise<number> {
   // Build the query to be used
   const requestUploadQuery = {
     name: 'template-expansion-request-failed-insert',
@@ -527,11 +523,12 @@ export async function writeFailedExpansionRequest(
     values: [inputs.seqIds, inputs.simulationDatasetId, inputs.force, inputs.requestedBy, inputs.requestReason, constraintRequestId, failureReason],
   }
   try{
-    await db.query(requestUploadQuery)
+    return await db.query(requestUploadQuery)
         .then(res => {
           if(res.rowCount < 1) {
             throw new ErrorWithStatusCode(`Unable to insert template expansion request into the database.`, 500, ErrorType.DATABASE)
           }
+          return res.rows[0].id;
         });
   } catch (e) {
     throw DbExpansion.handleException(e, "Unable to insert template expansion request.");
@@ -543,17 +540,16 @@ export async function writeFailedExpansionRequest(
  * @param inputs The inputs given to the request by the user.
  * @param expandedSequencesBySeqId The results to be uploaded
  * @param constraintRequestId If not null, the constraint request checked during prechecks
- * @param warnings Any warnings generated during prechecks
+ * @param suppressedWarnings Any warnings generated during prechecks
  */
 export async function writeTemplateExpansionResults(
     inputs: TemplateExpansionInputs,
     expandedSequencesBySeqId: { [seqId: string]: string },
     constraintRequestId: number | null,
-    warnings: ErrorWithStatusCode[]
-): Promise<void> {
+    suppressedWarnings: FormattedWarning[]
+): Promise<number> {
   const seqIds = Object.keys(expandedSequencesBySeqId);
   // Only get the extensions fields for these warnings
-  const suppressedWarnings: FormattedError[] = warnings.map(w => w.format().extensions);
 
   // Get a specific connection to run a query with
   const connection = await db.connect();
@@ -618,6 +614,7 @@ export async function writeTemplateExpansionResults(
 
     // Finally, commit
     await connection.query("COMMIT");
+    return reqId;
   } catch (e) {
     // If there was any error, first attempt to rollback the transaction
     await connection.query("ROLLBACK");

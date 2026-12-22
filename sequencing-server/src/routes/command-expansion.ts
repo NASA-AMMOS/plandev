@@ -12,7 +12,8 @@ import {
   checkSimulationStatus,
   expandSequenceTemplates,
   expandTemplatesPrecheck,
-  writeFailedExpansionRequest, writeTemplateExpansionResults
+  writeFailedExpansionRequest,
+  writeTemplateExpansionResults
 } from "../lib/expandAllTemplates.js";
 import type {SimulationDataset, TemplateExpansionInputs} from "../types/types.js";
 
@@ -182,7 +183,7 @@ commandExpansionRouter.post('/expand-all-sequence-templates', async (req, res, n
     simulationDatasetId: req.body.input.simulationDatasetId as number,
     requestedBy: getUsername(req.body.session_variables, req.headers.authorization),
     requestReason: req.body.input.reason as string,
-    force: req.body.input.force !== undefined ? (req.body.input.force as boolean) : false
+    force: req.body.input.force != undefined ? (req.body.input.force as boolean) : false
   };
 
   let constraintReqId: number | null = null;
@@ -202,14 +203,14 @@ commandExpansionRouter.post('/expand-all-sequence-templates', async (req, res, n
     // If there are warnings and force is not true, report the run as a failure
     if (!inputs.force && warnings.length > 0) {
       const failureReason: HasuraFormattedError = {
-        message: "Unable to run template expansion: Preconditions failed.",
+        message: "Unable to run template expansion: Preconditions failed. (To bypass precondition warnings, use the 'force' flag.)",
         extensions: {
           type: ErrorType.INVALID_CONSTRAINTS,
-          message: "Unable to run template expansion: Preconditions failed.",
+          message: "Unable to run template expansion: Preconditions failed. (To bypass precondition warnings, use the 'force' flag.)",
           timestamp: new Date(),
           service: "sequencing_server",
           data: {
-            warnings: warnings.map(w => w.format().extensions)
+            warnings: warnings
           }
         }
       };
@@ -219,9 +220,10 @@ commandExpansionRouter.post('/expand-all-sequence-templates', async (req, res, n
 
     // Run expansion and write successful run
     const expandedSequencesBySeqId = await expandSequenceTemplates(context, simDataset, inputs.seqIds);
-    await writeTemplateExpansionResults(inputs, expandedSequencesBySeqId, constraintRequestId, warnings);
+    const requestId = await writeTemplateExpansionResults(inputs, expandedSequencesBySeqId, constraintRequestId, warnings);
     res.status(200).json({
       success: true,
+      id: requestId,
       expandedSequencesBySeqId
     });
 
@@ -249,7 +251,10 @@ commandExpansionRouter.post('/expand-all-sequence-templates', async (req, res, n
 
     // Report the failure
     const formattedError: HasuraFormattedError = error.format();
-    await writeFailedExpansionRequest(inputs, constraintReqId, formattedError.extensions);
+    // Don't write the request row if the sim dataset doesn't exist -- it'll violate the table's foreign key constraint
+    if(error.type != ErrorType.NO_SUCH_SIM_DATASET) {
+      await writeFailedExpansionRequest(inputs, constraintReqId, formattedError.extensions);
+    }
     return res.status(error.statusCode).json(formattedError);
   }
 });

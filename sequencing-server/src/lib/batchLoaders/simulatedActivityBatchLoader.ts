@@ -97,7 +97,7 @@ export const simulatedActivitiesBatchLoader: BatchLoader<
 };
 
 export const simulatedActivityInstanceBySeqIdBatchLoader: BatchLoader<
-  { simulationDatasetId: number; seqId: number },
+  { simulationDatasetId: number; seqId: string },
   SimulatedActivity[],
   { graphqlClient: GraphQLClient; activitySchemaDataLoader: InferredDataloader<typeof activitySchemaBatchLoader> }
 > = opts => async keys => {

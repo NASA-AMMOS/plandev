@@ -68,7 +68,7 @@ public class WorkspaceAuthorizeTests {
 
     // Set up parcel and dictionary to use across the tests
     cdictId = hasura.createMockCommandDictionary("Workspace Authorize Test", "Workspace E2E Test");
-    parcelId = hasura.createMockParcel("Workspace Authorize Parcel", cdictId);
+    parcelId = hasura.createParcel("Workspace Authorize Parcel", cdictId);
     workspaceId = wsServer.createWorkspace("wsAuthorizeTests", parcelId);
   }
 
@@ -78,8 +78,8 @@ public class WorkspaceAuthorizeTests {
     wsServer.deleteWorkspace(workspaceId);
 
     // Cleanup parcel and dictionary
-    hasura.deleteMockCommandDictionary(cdictId);
-    hasura.deleteMockParcel(parcelId);
+    hasura.deleteCommandDictionary(cdictId);
+    hasura.deleteParcel(parcelId);
 
     // Cleanup Requests
     wsServer.close();

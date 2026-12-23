@@ -134,7 +134,7 @@ public record ReadOnlyPlanTests(boolean nonExecutableModel) {
     // Add a constraint
     final var constraintId = hasura.createConstraintSpecProcedure("Constraint", constraintJarId, planId);
     hasura.updateConstraintArguments(
-        constraintId.id(),
+        constraintId,
         Json.createObjectBuilder()
             .add("lowerBound", 0)
             .add("upperBound", 4)

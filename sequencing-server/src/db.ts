@@ -2,6 +2,7 @@ import type { Pool, PoolConfig } from 'pg';
 import pg from 'pg';
 import getLogger from './utils/logger.js';
 import { getEnv } from './env.js';
+import {ErrorType, ErrorWithStatusCode} from "./utils/ErrorWithStatusCode.js";
 
 const { Pool: DbPool } = pg;
 
@@ -43,6 +44,34 @@ export class DbExpansion {
       DbExpansion.pool = new DbPool(config);
     } catch (error) {
       logger.error(error);
+    }
+  }
+
+  static handleException(error: any, message: string): ErrorWithStatusCode {
+    if (error instanceof ErrorWithStatusCode) {
+      return error
+    } else if (error instanceof Error) {
+      return new ErrorWithStatusCode(
+          message,
+          500,
+          ErrorType.DATABASE,
+          undefined,
+          error
+      )
+    } else if (error instanceof String) {
+      return new ErrorWithStatusCode(
+          message,
+          500,
+          ErrorType.DATABASE,
+          error
+      )
+    } else {
+      return new ErrorWithStatusCode(
+          message,
+          500,
+          ErrorType.DATABASE,
+          JSON.stringify(error)
+      )
     }
   }
 }

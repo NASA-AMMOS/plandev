@@ -237,9 +237,9 @@ export async function expandTemplates(
     gql`
       mutation ExpandTemplates($modelId: Int!, $seqIds: [String!]!, $simulationDatasetId: Int!) {
         expandAllTemplates(
-          modelId: $modelId,
           seqIds: $seqIds,
           simulationDatasetId: $simulationDatasetId
+          force: True
         ) {
           success
           expandedSequencesBySeqId

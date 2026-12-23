@@ -44,7 +44,8 @@ type Mutation {
   expandAllTemplates(
     seqIds: [String!]!,
     simulationDatasetId: Int!,
-    modelId: Int!
+    reason: String,
+    force: Boolean,
   ): ExpandAllSequencesResponse
 }
 
@@ -213,6 +214,7 @@ type AssignActivitiesByFilterResponse {
 
 type ExpandAllSequencesResponse {
   success: Boolean!
+  id: Int!
   expandedSequencesBySeqId: json!
 }
 

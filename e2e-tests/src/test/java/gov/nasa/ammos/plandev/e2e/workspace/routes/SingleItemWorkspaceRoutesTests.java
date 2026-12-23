@@ -47,13 +47,13 @@ public class SingleItemWorkspaceRoutesTests {
       ownerToken = gateway.login(test_owner);
     }
     cdictId = hasura.createMockCommandDictionary("Single Item Workspace Routes Test", "Workspace E2E Test");
-    parcelId = hasura.createMockParcel("Single Item Workspace Routes Parcel", cdictId);
+    parcelId = hasura.createParcel("Single Item Workspace Routes Parcel", cdictId);
   }
 
   @AfterAll
   static void afterAll() throws IOException {
-    hasura.deleteMockParcel(parcelId);
-    hasura.deleteMockCommandDictionary(cdictId);
+    hasura.deleteParcel(parcelId);
+    hasura.deleteCommandDictionary(cdictId);
     wsServer.close();
     hasura.close();
     playwright.close();
